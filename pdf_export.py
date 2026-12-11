@@ -198,8 +198,9 @@ def _sheet_page(doc,sheet_number,total):
     for element in doc['elements']:
         if element['kind']=='image':page.image(element)
     for wire in doc['wires']:
+        dashed=wire.get('line_style')=='dashed'
         for (x1,y1),(x2,y2) in zip(wire['points'],wire['points'][1:]):
-            page.line(x1,y1,x2,y2,INK,stroke)
+            page.line(x1,y1,x2,y2,INK,stroke,dash=dashed)
     for element in doc['elements']:
         for shape in symbol_shapes(element):
             typ=shape[0]

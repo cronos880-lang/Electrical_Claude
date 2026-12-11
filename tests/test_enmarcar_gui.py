@@ -95,7 +95,7 @@ class TestMarcarConPuntero(unittest.TestCase):
     def test_enmarcar_removed_from_lines_group(self):
         self.assertNotIn("select_box", self.app._groups["wire_group"])
         self.assertEqual(self.app._groups["wire_group"],
-                         ("wire_straight", "wire", "wire_rectangle"))
+                         ("wire_straight", "wire", "wire_rectangle", "wire_dashed"))
 
     def test_pointer_marquee_selects_two_without_panning(self):
         a, b, c = self._fixture()

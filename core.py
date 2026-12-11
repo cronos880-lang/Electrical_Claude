@@ -534,6 +534,37 @@ def make_straight_wire(start, end):
     return {'id':new_id(),'points':[a,b],'mode':'straight'}
 
 
+# Línea discontinua: recta libre (cualquier inclinación) con trazo 6-4.
+# Se guarda como línea recta con ``line_style: dashed``: las versiones
+# anteriores la abren igualmente (la ven continua). No es un conductor:
+# no genera puntos de unión.
+DASH_PATTERN = (6, 4)
+
+
+def make_dashed_wire(start, end):
+    wire=make_straight_wire(start,end)
+    wire['line_style']='dashed'
+    return wire
+
+
+def is_dashed(wire):
+    return wire.get('line_style')=='dashed'
+
+
+def dash_segments(a, b, on=DASH_PATTERN[0], off=DASH_PATTERN[1]):
+    """Tramos visibles (en unidades de página) de un segmento discontinuo."""
+    dx,dy=b[0]-a[0],b[1]-a[1]
+    length=math.hypot(dx,dy)
+    if not length:return []
+    ux,uy=dx/length,dy/length
+    out=[];p=0.0
+    while p<length:
+        q=min(length,p+on)
+        out.append(((a[0]+ux*p,a[1]+uy*p),(a[0]+ux*q,a[1]+uy*q)))
+        p=q+off
+    return out
+
+
 def make_rectangle_wire(start, end):
     """Rectángulo/cuadrado cerrado en la rejilla, tratado como trazo único."""
     x1,y1=[int(snap(v)) for v in start]
@@ -621,14 +652,15 @@ def junction_points(doc):
     Dos extremos unidos en línea => SIN punto; tres => punto.
     """
     endpoints={}
-    for wire in doc['wires']:
+    conductors=[w for w in doc['wires'] if not is_dashed(w)]
+    for wire in conductors:
         for endpoint in (tuple(wire['points'][0]),tuple(wire['points'][-1])):
             endpoints.setdefault(endpoint,set()).add(wire['id'])
     result=set()
     # Caja envolvente de cada cable: descarta sin cálculo los cables que no
     # pueden contener el punto (mismo resultado, mucho menos trabajo).
     boxes=[]
-    for wire in doc['wires']:
+    for wire in conductors:
         xs=[p[0] for p in wire['points']];ys=[p[1] for p in wire['points']]
         boxes.append((min(xs),max(xs),min(ys),max(ys),wire))
     for point,owners in endpoints.items():
@@ -924,6 +956,8 @@ def validate_document(obj):
         if not isinstance(wire,dict): raise ValueError('Cable inválido.')
         _validate_id(wire,ids)
         mode=wire.get('mode','orthogonal')
+        if wire.get('line_style','solid') not in ('solid','dashed'):
+            raise ValueError('Estilo de línea desconocido.')
         if mode not in ('orthogonal','straight','rectangle'):
             raise ValueError('Modalidad de línea desconocida.')
         points=wire.get('points')
@@ -1323,7 +1357,9 @@ def export_svg(doc,path,sheet_number=None,sheet_total=None):
     contents.append(f'<g stroke="#17324b" stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round" fill="none">')
     for wire in doc['wires']:
         points=' '.join(f'{x},{y}' for x,y in wire['points'])
-        contents.append(f'<polyline points="{points}" />')
+        dash=(f' stroke-dasharray="{DASH_PATTERN[0]} {DASH_PATTERN[1]}" stroke-linecap="butt"'
+              if is_dashed(wire) else '')
+        contents.append(f'<polyline points="{points}"{dash} />')
     for el in doc['elements']:
         for shape in symbol_shapes(el):
             contents.append(_svg_shape(shape))

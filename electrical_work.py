@@ -28,7 +28,7 @@ from documentation import (
 from pdf_export import export_project_pdf
 from core import (
     PAGE_W,PAGE_H,GRID,SYMBOL_NAMES,DEFAULT_REFS,new_document,make_demo,selector_fixed_x,MAX_SELECTOR_POSITIONS,
-    make_symbol,make_wire,make_text,repair_wires,plc_names,DEFAULT_PLC_NAMES,make_image,move_element,move_wire,rotate_element,snap,new_id,plc_geometry,MAX_PLC_CHANNELS,
+    make_symbol,make_wire,make_text,repair_wires,make_dashed_wire,is_dashed,dash_segments,plc_names,DEFAULT_PLC_NAMES,make_image,move_element,move_wire,rotate_element,snap,new_id,plc_geometry,MAX_PLC_CHANNELS,
     symbol_shapes,annotation_positions,_rotate,port_positions,wire_connection_target,junction_points,save_document,load_document,export_svg,make_straight_wire,make_rectangle_wire, terminal_label_names, get_terminal_labels, new_project, project_from_document, load_project, save_project, MAX_SHEETS,
 )
 
@@ -40,6 +40,10 @@ INK='#21364c'
 MUTED='#718397'
 BORDER='#d8e2ea'
 FONT='Segoe UI'
+
+# Herramientas que dibujan líneas (comparten ajuste, guías y vista previa).
+WIRE_TOOLS=('wire','wire_straight','wire_rectangle','wire_dashed')
+
 
 class ElectricalWorkApp:
     def __init__(self, root):
@@ -105,7 +109,7 @@ class ElectricalWorkApp:
         self._status_var=tk.StringVar(value='Listo para dibujar')
         self._zoom_var=tk.StringVar(value='100')
         self._selection_var=tk.StringVar(value='Sin selección')
-        root.title('Electrical Work · COMPACTO V0.5.5')
+        root.title('Electrical Work · COMPACTO V0.5.6 PRUEBA')
         root.configure(bg=BG)
         dpi_ui.instalar(root)
         self._s=dpi_ui.ESCALA
@@ -166,10 +170,11 @@ class ElectricalWorkApp:
         self._tool_labels={
             'select':'Puntero: arrastra objetos para moverlos; en vacío, arrastra para marcar varios. Botón derecho: arrastra para desplazar la hoja, clic para borrar lo marcado (Esc)',
             'select_box':'Enmarcar: mantén pulsado el botón izquierdo y arrastra para seleccionar componentes y cables',
-            'wire_group':'Líneas: recta, cable a 90° y rectángulo',
+            'wire_group':'Líneas: recta, cable a 90°, rectángulo y discontinua',
             'wire_straight':'Línea libre, también diagonal',
             'wire':'Cable con codo a 90°',
             'wire_rectangle':'Cuadrado / rectángulo',
+            'wire_dashed':'Línea discontinua (cualquier inclinación)',
             'contact_group':'Contactos e interruptores: NA, NC y doble contacto',
             'coil_group':'Bobinas: bobina, temporizadores y electroválvula',
             'pushbutton_group':'Mando: pulsadores abiertos/cerrados, emergencia y selectores',
@@ -185,7 +190,7 @@ class ElectricalWorkApp:
         }
         self._tool_labels.update(SYMBOL_NAMES)
         self._groups={
-            'wire_group':('wire_straight','wire','wire_rectangle'),
+            'wire_group':('wire_straight','wire','wire_rectangle','wire_dashed'),
             'contact_group':('contact_no','contact_nc',
                              'switch_horizontal_no','switch_horizontal_nc',
                              'switch_double_horizontal',
@@ -521,6 +526,9 @@ class ElectricalWorkApp:
             elif tool=='wire_rectangle':
                 rect(9,8,27,26)
                 ring(9,8,1.5);ring(27,26,1.5)
+            elif tool=='wire_dashed':
+                line(7,26,28,7,dash=(3,2.4))
+                ring(7,26,1.8);ring(28,7,1.8)
             elif tool=='plc_module':
                 target.create_rectangle(8,5,28,28,outline=fg,width=1.25)
                 target.create_text(18,16,text='PLC',fill=fg,font=(FONT,7,'bold'))
@@ -585,7 +593,7 @@ class ElectricalWorkApp:
         titlebox=tk.Frame(brand,bg=NAVY)
         titlebox.pack(side='left',padx=10,pady=7)
         tk.Label(titlebox,text='ELECTRICAL WORK',font=self._semi(12),fg='#ffffff',bg=NAVY).pack(anchor='w')
-        self._text(titlebox,'EDITOR DE ESQUEMAS · COMPACTO 70 % · V0.5.5',8,'normal','#9db2c5').pack(anchor='w')
+        self._text(titlebox,'EDITOR DE ESQUEMAS · COMPACTO 70 % · V0.5.6 PRUEBA',8,'normal','#9db2c5').pack(anchor='w')
         actions=tk.Frame(top,bg=NAVY)
         actions.pack(side='right',padx=(0,12),pady=9)
         for name,command,bg in [
@@ -829,12 +837,13 @@ class ElectricalWorkApp:
             'wire':'Cable a 90°: inicio y final. Indicador verde en uniones. Espacio cambia la posición del codo.',
             'wire_straight':'Línea recta de cualquier inclinación: haz clic en inicio y final.',
             'wire_rectangle':'Cuadrado / rectángulo: haz clic en dos esquinas opuestas.',
+            'wire_dashed':'Línea discontinua: haz clic en inicio y final (cualquier inclinación). No es un conductor: no crea puntos de unión.',
             'text':'Haz clic sobre la hoja y escribe el texto que quieras colocar.',
         }
         self._info_var.set(descriptions.get(tool,'Haz clic sobre la hoja para colocar un '+SYMBOL_NAMES.get(tool,'elemento')+'.'))
         self._paint_icons()
         self._hide_tooltip()
-        self._status_var.set('Herramienta: '+({'select':'Puntero','select_box':'Enmarcar selección','wire':'Cable 90°','wire_straight':'Recta','wire_rectangle':'Rectángulo','text':'Texto'}.get(tool,SYMBOL_NAMES.get(tool,tool))))
+        self._status_var.set('Herramienta: '+({'select':'Puntero','select_box':'Enmarcar selección','wire':'Cable 90°','wire_straight':'Recta','wire_rectangle':'Rectángulo','wire_dashed':'Línea discontinua','text':'Texto'}.get(tool,SYMBOL_NAMES.get(tool,tool))))
         self.canvas.configure(cursor='arrow' if tool=='select' else 'crosshair')
         self.redraw()
 
@@ -1105,7 +1114,7 @@ class ElectricalWorkApp:
             return
         if not self._in_page(self._point(e)):
             return
-        if self.tool in ('wire','wire_straight','wire_rectangle'):
+        if self.tool in WIRE_TOOLS:
             self._last_cursor=self._point(e)
             a,b=self._wire_xy(*self._last_cursor)
             a=max(GRID,min(PAGE_W-GRID,a))
@@ -1117,6 +1126,8 @@ class ElectricalWorkApp:
                 try:
                     if self.tool=='wire_straight':
                         wire=make_straight_wire(self.pending_wire,(a,b))
+                    elif self.tool=='wire_dashed':
+                        wire=make_dashed_wire(self.pending_wire,(a,b))
                     elif self.tool=='wire_rectangle':
                         wire=make_rectangle_wire(self.pending_wire,(a,b))
                     else:
@@ -1358,7 +1369,7 @@ class ElectricalWorkApp:
                 hit=self._hit(e)
                 if hit!=self._hover:self._draw_hover(hit)
         if self._style['cruceta']:self._draw_crosshair(e)
-        if self.tool in ('wire','wire_straight','wire_rectangle'):self._draw_wire_overlay()
+        if self.tool in WIRE_TOOLS:self._draw_wire_overlay()
         elif self.tool in SYMBOL_NAMES:self._draw_symbol_overlay()
 
     def _symbol_template(self,kind,x,y):
@@ -1730,7 +1741,9 @@ class ElectricalWorkApp:
         color=TEAL if sel else INK
         tags=('drawing',f'wire:{wid}')
         pts=wire['points']
-        if quality_render.AVAILABLE:
+        if is_dashed(wire):
+            self._draw_dashed(pts,color,tags)
+        elif quality_render.AVAILABLE:
             width=quality_render.stroke_px(self.zoom)
             if not self._crisp_polyline(pts,width,color,tags):
                 shapes=[('line',a[0],a[1],b[0],b[1]) for a,b in zip(pts,pts[1:])]
@@ -1792,6 +1805,25 @@ class ElectricalWorkApp:
         cv.coords(items[0],x0,round(y)+.5,x1,round(y)+.5)
         cv.coords(items[1],round(x)+.5,y0,round(x)+.5,y1)
         cv.tag_raise('crosshair')
+
+    def _draw_dashed(self,pts,color,tags):
+        """Línea discontinua: cada trazo por separado (nítido si es horizontal
+        o vertical, suavizado si es inclinado), con el patrón 6-4 del PDF."""
+        cv=self.canvas
+        width=quality_render.stroke_px(self.zoom)
+        for a,b in zip(pts,pts[1:]):
+            for p,q in dash_segments(a,b):
+                if quality_render.AVAILABLE and self._crisp_polyline([p,q],width,color,tags):
+                    continue
+                if quality_render.AVAILABLE:
+                    self._draw_quality_symbol([('line',p[0],p[1],q[0],q[1])],tags,color,origin=p)
+                else:
+                    cv.create_line(*self._xy(*p),*self._xy(*q),fill=color,
+                                   width=max(1.0,1.65*self.zoom),tags=tags)
+        # Zona de selección invisible a lo largo de toda la línea: se puede
+        # pulsar también entre trazos.
+        coords=[c for p in pts for c in self._xy(*p)]
+        cv.create_line(coords,fill='',width=max(6,8*self._s),tags=tags)
 
     def _selection_box(self,item):
         xp,yp=self._xy(item['x'],item['y'])
@@ -2087,7 +2119,7 @@ class ElectricalWorkApp:
         """Rastro de cable y señal visual al llegar a puerto o cable existente."""
         cv=self.canvas
         cv.delete('wire-overlay')
-        if self.tool not in ('wire','wire_straight','wire_rectangle'):return
+        if self.tool not in WIRE_TOOLS:return
         x,y=self._last_cursor
         if not self._in_page((x,y)):return
         target=self._wire_target(x,y)
@@ -2108,7 +2140,7 @@ class ElectricalWorkApp:
         if self.pending_wire is not None:
             if end!=self.pending_wire:
                 try:
-                    if self.tool=='wire_straight':
+                    if self.tool in ('wire_straight','wire_dashed'):
                         preview=make_straight_wire(self.pending_wire,end)
                     elif self.tool=='wire_rectangle':
                         preview=make_rectangle_wire(self.pending_wire,end)
@@ -2226,7 +2258,7 @@ class ElectricalWorkApp:
 
     def _update_caption(self):
         name=os.path.basename(self.filepath) if self.filepath else 'Sin guardar'
-        self.root.title(f'Electrical Work · {name}{" *" if self.dirty else ""} · COMPACTO V0.5.5')
+        self.root.title(f'Electrical Work · {name}{" *" if self.dirty else ""} · COMPACTO V0.5.6 PRUEBA')
 
     def return_to_pointer(self,event=None):
         """Esc siempre desactiva la herramienta de dibujo actual."""

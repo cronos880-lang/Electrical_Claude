@@ -1,3 +1,15 @@
+V0.5.6 (EN PRUEBA) — LÍNEA DISCONTINUA
+======================================
+- Nueva herramienta «Línea discontinua» en el desplegable de Líneas (cuarta
+  opción). Se dibuja como la recta: dos clics, cualquier inclinación, con
+  guías de alineación y ajuste a bornes y cables.
+- Patrón 6-4 idéntico en pantalla, PDF y SVG.
+- No es un conductor: no crea puntos de unión (útil para enlaces mecánicos,
+  límites de zona o envolventes). Se selecciona también pulsando en un hueco.
+- Compatibilidad: se guarda como línea recta con «line_style: dashed»; la
+  V0.5.5 y anteriores abren el proyecto y la muestran continua.
+- Archivos modificados: core.py, pdf_export.py, electrical_work.py.
+
 CAMBIOS V0.5.5 OFICIAL — sobre Compacto V0.5.3
 ===============================================
 Versión oficial aprobada por el usuario el 26-11-2026. Integra la línea
