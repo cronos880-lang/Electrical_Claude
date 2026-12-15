@@ -1546,6 +1546,9 @@ class ElectricalWorkApp:
               'rows':list(it['table_rows']) if item else [30]*nrows,
               'cells':[list(r) for r in it['table_cells']] if item else [['']*ncols for _ in range(nrows)],
               'font_size':it.get('font_size',12),
+              'title_size':it.get('table_title_size',it.get('font_size',12)+4),
+              'header_size':it.get('table_header_size',it.get('font_size',12)),
+              'header_align':it.get('table_header_align','column'),
               'title_align':it.get('table_title_align','center'),
               'title_frame':it.get('table_title_frame',False),
               'title_bold':it.get('table_title_bold',False),
@@ -1569,6 +1572,8 @@ class ElectricalWorkApp:
         data['spans']=spans
         align_names={'left':'Izquierda','center':'Centro','right':'Derecha'}
         align_keys={v:k for k,v in align_names.items()}
+        header_align_names={'column':'Según columna',**align_names}
+        header_align_keys={v:k for k,v in header_align_names.items()}
         dialog=tk.Toplevel(self.root)
         dialog.title('Editar tabla' if item else 'Nueva tabla')
         dialog.transient(self.root);dialog.configure(bg='#f8fbfd')
@@ -1604,27 +1609,34 @@ class ElectricalWorkApp:
         show_title_var=tk.BooleanVar(value=data['show_title'])
         title_frame_var=tk.BooleanVar(value=data['title_frame'])
         title_align_var=tk.StringVar(value=align_names[data['title_align']])
+        title_size_var=tk.IntVar(value=data['title_size'])
+        def spin(parent,caption,var,lo,hi):
+            tk.Label(parent,text=caption,bg='#f8fbfd',fg=INK).pack(side='left')
+            tk.Spinbox(parent,from_=lo,to=hi,textvariable=var,width=4,justify='center',
+                       font=(FONT,10)).pack(side='left',padx=(6,14))
         tk.Checkbutton(trow,text='Mostrar título',variable=show_title_var,**opt).pack(side='left')
         ttk.Combobox(trow,textvariable=title_align_var,values=list(align_names.values()),
-                     state='readonly',width=10).pack(side='left',padx=(10,8))
+                     state='readonly',width=13).pack(side='left',padx=(10,14))
+        spin(trow,'Tamaño',title_size_var,6,60)
         tk.Checkbutton(trow,text='Encuadrar',variable=title_frame_var,**opt).pack(side='left')
-        # --- Tamaño y cabecera ---
+        # --- Cabecera: opciones propias, como el título ---
+        hrow=tk.Frame(top,bg='#f8fbfd');hrow.grid(row=2,column=0,columnspan=6,sticky='w',pady=(6,0))
+        show_header_var=tk.BooleanVar(value=data['show_header'])
+        header_align_var=tk.StringVar(value=header_align_names.get(data['header_align'],'Según columna'))
+        header_size_var=tk.IntVar(value=data['header_size'])
+        tk.Checkbutton(hrow,text='Mostrar cabecera',variable=show_header_var,**opt).pack(side='left')
+        ttk.Combobox(hrow,textvariable=header_align_var,values=list(header_align_names.values()),
+                     state='readonly',width=13).pack(side='left',padx=(10,14))
+        spin(hrow,'Tamaño',header_size_var,6,40)
+        # --- Tamaño de la tabla ---
         rows_var=tk.IntVar(value=len(data['rows']));cols_var=tk.IntVar(value=len(data['cols']))
         font_var=tk.IntVar(value=data['font_size'])
-        srow=tk.Frame(top,bg='#f8fbfd');srow.grid(row=2,column=0,columnspan=6,sticky='w',pady=(8,0))
+        srow=tk.Frame(top,bg='#f8fbfd');srow.grid(row=3,column=0,columnspan=6,sticky='w',pady=(8,0))
         for caption,var,lo,hi in (('Filas',rows_var,1,TABLE_MAX_ROWS),('Columnas',cols_var,1,TABLE_MAX_COLS),
                                   ('Letra',font_var,6,40)):
-            tk.Label(srow,text=caption,bg='#f8fbfd',fg=INK).pack(side='left')
-            tk.Spinbox(srow,from_=lo,to=hi,textvariable=var,width=4,justify='center',
-                       font=(FONT,10)).pack(side='left',padx=(6,14))
-        show_header_var=tk.BooleanVar(value=data['show_header'])
-        tk.Checkbutton(srow,text='Mostrar cabecera',variable=show_header_var,**opt).pack(side='left')
+            spin(srow,caption,var,lo,hi)
         # --- Negrita ---
         brow=tk.Frame(panel,bg='#f8fbfd');brow.pack(fill='x',pady=(10,2))
-        tk.Label(brow,text='Negrita (Ctrl+B): selecciona con el ratón la palabra o el texto dentro de una casilla '
-                 '(o marca varias casillas arrastrando entre ellas) y pulsa Negrita. Fila gris: cabecera. '
-                 'Azul: anchura y alineación de columnas y altura de filas (10 = un paso de rejilla).',
-                 bg='#f8fbfd',fg=MUTED,font=(FONT,8),justify='left',wraplength=_px(560)).pack(side='left')
         outer=tk.Frame(panel,bg='#f8fbfd');outer.pack(fill='both',expand=True)
         canvas=tk.Canvas(outer,bg='#f8fbfd',highlightthickness=0,width=200,height=100)
         vbar=tk.Scrollbar(outer,orient='vertical',command=canvas.yview)
@@ -1754,15 +1766,15 @@ class ElectricalWorkApp:
         rows_var.trace_add('write',build);cols_var.trace_add('write',build)
         bold_button=self._btn(brow,'Negrita',toggle_bold,bg='#edf3f7',fg=INK,padx=10,pady=4)
         bold_button.configure(takefocus=0,font=(FONT,10,'bold'))
-        bold_button.pack(side='left',padx=(0,10),before=brow.winfo_children()[0])
-        dialog.bind_all('<Control-b>',lambda e:toggle_bold() if e.widget.winfo_toplevel() is dialog else None)
-        dialog.bind('<Destroy>',lambda e:dialog.unbind_all('<Control-b>') if e.widget is dialog else None)
+        bold_button.pack(side='left')
         build()
         result=[None]
         def accept():
             harvest()
-            try:fs=int(font_var.get())
-            except (ValueError,tk.TclError):fs=0
+            def int_of(var):
+                try:return int(var.get())
+                except (ValueError,tk.TclError):return 0
+            fs=int_of(font_var)
             title_text,title_ranges=read_rich(title_widget)
             stripped=title_text.lstrip();shift=len(title_text)-len(stripped)
             title_text=stripped.rstrip()[:240]
@@ -1774,7 +1786,9 @@ class ElectricalWorkApp:
                  'title_frame':bool(title_frame_var.get()),'spans':data['spans'],
                  'show_title':bool(show_title_var.get()),'show_header':bool(show_header_var.get()),
                  'header':data['header'],'header_height':data['header_height'],
-                 'col_align':data['col_align']}
+                 'col_align':data['col_align'],
+                 'title_size':int_of(title_size_var),'header_size':int_of(header_size_var),
+                 'header_align':header_align_keys.get(header_align_var.get(),'column')}
             candidate={'kind':'table','x':0,'y':0}
             self._apply_table_data(candidate,out)
             try:check_table(candidate)
@@ -1787,7 +1801,10 @@ class ElectricalWorkApp:
         dialog.bind('<Escape>',lambda e:dialog.destroy())
         dialog.protocol('WM_DELETE_WINDOW',dialog.destroy)
         dialog.update_idletasks()
-        dialog.geometry(f'+{self.root.winfo_rootx()+_px(160)}+{self.root.winfo_rooty()+_px(110)}')
+        # Centrado en la pantalla.
+        x=(dialog.winfo_screenwidth()-dialog.winfo_reqwidth())//2
+        y=(dialog.winfo_screenheight()-dialog.winfo_reqheight())//2
+        dialog.geometry(f'+{max(0,x)}+{max(0,y)}')
         dialog.grab_set();self.root.wait_window(dialog)
         return result[0]
 
@@ -1799,6 +1816,10 @@ class ElectricalWorkApp:
                     table_title_align=data.get('title_align','center'),
                     table_title_frame=bool(data.get('title_frame',False)),
                     table_col_align=list(data.get('col_align',['center']*len(data['cols']))))
+        if 'title_size' in data:item['table_title_size']=data['title_size']
+        if 'header_size' in data:item['table_header_size']=data['header_size']
+        if data.get('header_align','column')=='column':item.pop('table_header_align',None)
+        else:item['table_header_align']=data['header_align']
         if 'header' in data:
             hh=data.get('header_height',30)
             item.update(table_header=list(data['header']),

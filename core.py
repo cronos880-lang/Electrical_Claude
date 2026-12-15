@@ -526,6 +526,11 @@ def check_table(item):
         raise ValueError('Alineación del título inválida.')
     if not isinstance(item.get('table_title_frame',False),bool):
         raise ValueError('Encuadre del título inválido.')
+    for key,lo,hi in (('table_title_size',6,60),('table_header_size',6,40)):
+        if key in item and (type(item[key]) is not int or not lo<=item[key]<=hi):
+            raise ValueError(f'Tamaño de letra del título/cabecera entre {lo} y {hi}.')
+    if 'table_header_align' in item and item['table_header_align'] not in TABLE_ALIGNS:
+        raise ValueError('Alineación de la cabecera inválida.')
     aligns=item.get('table_col_align',['center']*len(cols))
     if not isinstance(aligns,list) or len(aligns)!=len(cols) or any(a not in TABLE_ALIGNS for a in aligns):
         raise ValueError('Alineación de columnas inválida.')
@@ -621,11 +626,20 @@ def resize_table(item, rows, cols):
     check_table(item)
 
 
+def table_title_size(item):
+    """Letra del título: propia o, en tablas antiguas, la de la tabla + 4."""
+    return item.get('table_title_size',item.get('font_size',12)+4)
+
+
+def table_header_size(item):
+    return item.get('table_header_size',item.get('font_size',12))
+
+
 def table_title_box(item):
     """(x1, y1, x2, y2) del recuadro del título encima de la tabla, o None."""
     if not table_has_title(item):return None
     xs,ys=table_bounds(item)
-    size=item.get('font_size',12)+4
+    size=table_title_size(item)
     height=max(TABLE_MIN_SIZE,round(size*2))
     return (xs[0],ys[0]-height,xs[-1],ys[0])
 
@@ -654,9 +668,11 @@ def table_shapes(item):
     if off:
         hbold=item.get('table_header_bold',[False]*len(aligns))
         cy=(ys[0]+ys[1])/2
+        hsize=table_header_size(item);halign=item.get('table_header_align')
         for c,text in enumerate(item['table_header']):
             if text:
-                shapes.append(_aligned_text(aligns[c],xs[c],xs[c+1],cy,text,size,hbold[c],spans.get(f'h,{c}')))
+                shapes.append(_aligned_text(halign or aligns[c],xs[c],xs[c+1],cy,text,hsize,hbold[c],
+                                            spans.get(f'h,{c}')))
     bold=item.get('table_bold')
     for r,row in enumerate(item['table_cells']):
         cy=(ys[r+off]+ys[r+off+1])/2
@@ -666,14 +682,14 @@ def table_shapes(item):
                                             bool(bold and bold[r][c]),spans.get(f'{r},{c}')))
     box=table_title_box(item)
     if box:
-        x1,y1,x2,y2=box
+        x1,y1,x2,y2=box;tsize=table_title_size(item)
         if item.get('table_title_frame'):
             # Recuadro del título: comparte el borde superior de la tabla.
             shapes+=[('line',x1,y1,x2,y1),('line',x1,y1,x1,y2),('line',x2,y1,x2,y2)]
             cy=(y1+y2)/2
         else:
-            cy=ys[0]-size-4
-        shapes.append(_aligned_text(item.get('table_title_align','center'),x1,x2,cy,item['label'],size+4,
+            cy=ys[0]-tsize
+        shapes.append(_aligned_text(item.get('table_title_align','center'),x1,x2,cy,item['label'],tsize,
                                     item.get('table_title_bold',False),spans.get('t')))
     return shapes
 

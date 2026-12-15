@@ -5,6 +5,7 @@ import re
 import sys
 import tempfile
 import tkinter as tk
+from tkinter import ttk
 import unittest
 import zlib
 from pathlib import Path
@@ -124,9 +125,28 @@ class TableOptions(unittest.TestCase):
         resize_table(t, 3, 3)
         self.assertEqual(t['table_col_align'], ['left', 'right', 'right'])
 
+    def test_header_and_title_own_size_and_align(self):
+        t = sample()
+        t['table_col_align'] = ['left', 'left']
+        old = core.table_shapes(t)
+        title_old = next(s for s in old if s[3] == 'MANGUERA BOTONERA')
+        self.assertEqual(title_old[4], 16, 'tablas antiguas: título = letra + 4')
+        t.update(table_header_align='center', table_header_size=18, table_title_size=24)
+        core.check_table(t)
+        shapes = core.table_shapes(t)
+        head = next(s for s in shapes if s[3] == 'NUMERO DE CABLE')
+        self.assertEqual((head[0], head[4]), ('textcenter', 18))
+        cell = next(s for s in shapes if s[3] == '1')
+        self.assertEqual((cell[0], cell[4]), ('text', 12), 'las celdas siguen su columna y su letra')
+        title = next(s for s in shapes if s[3] == 'MANGUERA BOTONERA')
+        self.assertEqual(title[4], 24)
+        box = core.table_title_box(t)
+        self.assertEqual(box[3] - box[1], 48, 'el recuadro del título crece con su letra')
+
     def test_invalid_options_rejected(self):
         for bad in ({'table_title_align': 'diagonal'}, {'table_title_frame': 'si'},
-                    {'table_col_align': ['left']}):
+                    {'table_col_align': ['left']}, {'table_header_align': 'x'},
+                    {'table_header_size': 3}, {'table_title_size': 12.5}):
             t = dict(sample(), **bad)
             with self.assertRaises(ValueError):
                 core.check_table(t)
@@ -334,6 +354,31 @@ class TableEditorGui(unittest.TestCase):
         self.assertEqual(data['spans'].get('1,1'), [[0, len('paro+')]])
         self.assertNotIn('2,0', data['spans'])
         self.assertFalse(data['show_title'])
+
+    def test_header_options_centered_dialog_and_no_ctrl_b(self):
+        t = sample()
+
+        def step(top, widgets):
+            top.update()
+            sw, sh = top.winfo_screenwidth(), top.winfo_screenheight()
+            cx = top.winfo_rootx() + top.winfo_width() / 2
+            cy = top.winfo_rooty() + top.winfo_height() / 2
+            self.assertLess(abs(cx - sw / 2), 60, 'centrado horizontal')
+            self.assertLess(abs(cy - sh / 2), 80, 'centrado vertical')
+            labels = [w.cget('text') for w in widgets if isinstance(w, tk.Label)]
+            self.assertFalse(any('Ctrl' in x for x in labels), 'sin texto explicativo')
+            self.assertEqual(top.bind_all('<Control-b>'), '', 'sin atajo Ctrl+B')
+            combos = [w for w in widgets if isinstance(w, ttk.Combobox)]
+            combos[1].set('Derecha')                    # alineación de la cabecera
+            spins = [w for w in widgets if isinstance(w, tk.Spinbox)]
+            spins[0].delete(0, 'end'); spins[0].insert(0, '22')   # tamaño del título
+            spins[1].delete(0, 'end'); spins[1].insert(0, '14')   # tamaño de la cabecera
+        data = self._open(t, step)
+        self.assertEqual((data['header_align'], data['header_size'], data['title_size']), ('right', 14, 22))
+        self.app._apply_table_data(t, data)
+        core.check_table(t)
+        head = next(s for s in core.table_shapes(t) if s[3] == 'NUMERO DE CABLE')
+        self.assertEqual((head[0], head[4]), ('textend', 14))
 
 
 if __name__ == '__main__':

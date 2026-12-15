@@ -37,12 +37,18 @@ TABLAS
   conserva para volver a mostrarlo.
 - Negrita parcial: en el editor se selecciona con el ratón la palabra o el
   trozo de texto dentro de una casilla (título, cabecera o celda) y se pulsa
-  «Negrita» (Ctrl+B); solo ese texto queda en negrita y se ve así en el propio
+  «Negrita»; solo ese texto queda en negrita y se ve así en el propio
   editor. Sin texto seleccionado, se aplica a la casilla entera o al rango de
   casillas marcado arrastrando entre ellas. Igual en pantalla, PDF y SVG.
 - Selección: tras aceptar el editor (al crear o al editar) la tabla queda sin
   seleccionar; la tabla solo responde dentro de su contorno real y su título;
   Esc con el Puntero quita la selección de cualquier elemento.
+- Cabecera con opciones propias, como el título: alineación (Según columna /
+  Izquierda / Centro / Derecha) y tamaño de letra independientes.
+- Título con su propio tamaño de letra (antes era siempre la letra de la
+  tabla + 4; las tablas existentes se ven igual que antes).
+- Editor de tabla centrado en la pantalla; botón «Negrita» sin texto
+  explicativo y sin atajo Ctrl+B.
 
 CABLE DISCONTINUO (TIERRA / PE)
 - Nueva herramienta «Cable discontinuo» en el desplegable de Líneas (cuarta
