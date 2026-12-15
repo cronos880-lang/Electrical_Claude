@@ -1,5 +1,22 @@
-V0.5.6 (EN PRUEBA) — CABLE DISCONTINUO (TIERRA / PE)
-====================================================
+V0.5.6 (EN PRUEBA) — TABLAS Y CABLE DISCONTINUO (TIERRA / PE)
+=============================================================
+TABLAS
+- Nueva herramienta «Tabla» en la barra lateral (debajo de «Texto»). Al
+  pulsar en la hoja se abre el editor; la esquina superior izquierda queda
+  donde se pulsó.
+- Editor (doble clic sobre la tabla): título, número de filas y columnas,
+  tamaño de letra, anchura de cada columna, altura de cada fila y texto de
+  cada celda. Cambiar filas/columnas conserva lo ya escrito. El cursor se
+  coloca en la celda donde se hizo doble clic.
+- Tamaño dinámico con el ratón: con la tabla seleccionada, arrastra el borde
+  derecho de una columna o el inferior de una fila (pasos de 5 unidades).
+- Se mueve, duplica, borra, deshace y exporta (PDF y SVG) como cualquier
+  elemento. Las tablas no se giran.
+- Compatibilidad: los proyectos con tablas necesitan la V0.5.6 o posterior
+  (la V0.5.5 no reconoce el elemento «tabla»).
+- Corrección: al duplicar un cable discontinuo, la copia salía continua.
+
+CABLE DISCONTINUO (TIERRA / PE)
 - Nueva herramienta «Cable discontinuo» en el desplegable de Líneas (cuarta
   opción), pensada para diferenciar el cableado de tierra.
 - Se comporta exactamente como el cable a 90°: codo automático (Espacio
@@ -9,7 +26,8 @@ V0.5.6 (EN PRUEBA) — CABLE DISCONTINUO (TIERRA / PE)
   selecciona también pulsando en un hueco entre trazos.
 - Compatibilidad: se guarda como cable con «line_style: dashed»; la V0.5.5 y
   anteriores abren el proyecto y lo muestran continuo.
-- Archivos modificados: core.py, pdf_export.py, electrical_work.py.
+- Archivos modificados (V0.5.6 completa): core.py, pdf_export.py,
+  electrical_work.py.
 
 CAMBIOS V0.5.5 OFICIAL — sobre Compacto V0.5.3
 ===============================================

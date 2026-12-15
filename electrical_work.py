@@ -28,7 +28,7 @@ from documentation import (
 from pdf_export import export_project_pdf
 from core import (
     PAGE_W,PAGE_H,GRID,SYMBOL_NAMES,DEFAULT_REFS,new_document,make_demo,selector_fixed_x,MAX_SELECTOR_POSITIONS,
-    make_symbol,make_wire,make_text,repair_wires,make_dashed_wire,is_dashed,dash_segments,plc_names,DEFAULT_PLC_NAMES,make_image,move_element,move_wire,rotate_element,snap,new_id,plc_geometry,MAX_PLC_CHANNELS,
+    make_symbol,make_wire,make_text,make_table,check_table,table_bounds,resize_table,repair_wires,make_dashed_wire,is_dashed,dash_segments,plc_names,DEFAULT_PLC_NAMES,make_image,move_element,move_wire,rotate_element,snap,new_id,plc_geometry,MAX_PLC_CHANNELS,
     symbol_shapes,annotation_positions,_rotate,port_positions,wire_connection_target,junction_points,save_document,load_document,export_svg,make_straight_wire,make_rectangle_wire, terminal_label_names, get_terminal_labels, new_project, project_from_document, load_project, save_project, MAX_SHEETS,
 )
 
@@ -81,6 +81,7 @@ class ElectricalWorkApp:
         self._shape_cache={}
         self._right=None
         self._cursor_inside=False
+        self._double_point=None
         # Estilo inspirado en AutoCAD Electrical (opciones; ver _ESTILO).
         self._style=self._read_style()
         self._hover=None
@@ -187,6 +188,7 @@ class ElectricalWorkApp:
             'plc_group':'Señales de PLC: entrada y salida digitales',
             'plc_module':'PLC configurable (entradas, salidas y bornes + / −)',
             'text':'Añadir texto',
+            'table':'Tabla: filas, columnas y medidas ajustables (doble clic para editar)',
         }
         self._tool_labels.update(SYMBOL_NAMES)
         self._groups={
@@ -213,7 +215,7 @@ class ElectricalWorkApp:
         for index,tool in enumerate(('select','wire_group','contact_group',
                      'coil_group','pushbutton_group','protection_group',
                      'power_group','signal_group','sensor_group','process_group','terminal_group',
-                     'plc_group','plc_module','power_supply','text')):
+                     'plc_group','plc_module','power_supply','text','table')):
             if index in (2,5,7,10):
                 tk.Frame(rail,height=1,bg='#d9e2e9').pack(fill='x',padx=8,pady=4)
             cv=tk.Canvas(rail,width=34,height=32,highlightthickness=1,
@@ -543,6 +545,11 @@ class ElectricalWorkApp:
                     target.create_polygon(29,24,33,26.5,29,29,fill=fg,outline=fg)
             elif tool=='text':
                 target.create_text(18,16,text='A',font=(FONT,18,'bold'),fill=fg)
+            elif tool=='table':
+                rect(7,7,29,26,width=1.3)
+                line(7,13,29,13,width=1.3)
+                line(7,19.5,29,19.5,width=1.0)
+                line(16,7,16,26,width=1.0)
             else:
                 self._paint_symbol_preview(target,self._group_icon.get(tool,tool),fg,bg)
                 if tool in self._groups:
@@ -839,11 +846,12 @@ class ElectricalWorkApp:
             'wire_rectangle':'Cuadrado / rectángulo: haz clic en dos esquinas opuestas.',
             'wire_dashed':'Cable discontinuo (tierra / PE): como el cable a 90°, con inicio y final; Espacio cambia la posición del codo.',
             'text':'Haz clic sobre la hoja y escribe el texto que quieras colocar.',
+            'table':'Haz clic donde irá la esquina superior izquierda de la tabla. Después, con la tabla seleccionada, arrastra sus bordes para cambiar anchuras y alturas; doble clic para editar.',
         }
         self._info_var.set(descriptions.get(tool,'Haz clic sobre la hoja para colocar un '+SYMBOL_NAMES.get(tool,'elemento')+'.'))
         self._paint_icons()
         self._hide_tooltip()
-        self._status_var.set('Herramienta: '+({'select':'Puntero','select_box':'Enmarcar selección','wire':'Cable 90°','wire_straight':'Recta','wire_rectangle':'Rectángulo','wire_dashed':'Cable discontinuo (tierra)','text':'Texto'}.get(tool,SYMBOL_NAMES.get(tool,tool))))
+        self._status_var.set('Herramienta: '+({'select':'Puntero','select_box':'Enmarcar selección','wire':'Cable 90°','wire_straight':'Recta','wire_rectangle':'Rectángulo','wire_dashed':'Cable discontinuo (tierra)','table':'Tabla','text':'Texto'}.get(tool,SYMBOL_NAMES.get(tool,tool))))
         self.canvas.configure(cursor='arrow' if tool=='select' else 'crosshair')
         self.redraw()
 
@@ -1061,6 +1069,13 @@ class ElectricalWorkApp:
             return 'break'
         x,y=self._page_point(e)
         if self.tool=='select':
+            border=self._table_border_at(e)
+            if border is not None:
+                el=self._selected_el()
+                self.marquee_start=self.marquee_end=None
+                self.dragging={'mode':'table_size','id':el['id'],'axis':border[0],
+                               'index':border[1],'changed':False}
+                return
             annotation=self._hit_annotation(e)
             if annotation is not None:
                 ident,key=annotation
@@ -1140,6 +1155,17 @@ class ElectricalWorkApp:
                     self.pending_wire=None
                     self._changed()
             self.redraw()
+            return
+        if self.tool=='table':
+            data=self._table_dialog()
+            if data:
+                item=make_table(x,y)
+                self._apply_table_data(item,data)
+                self._history()
+                self.doc['elements'].append(item)
+                self.selected=('element',item['id']);self.multi_selected.clear()
+                self._set_tool('select')
+                self._changed()
             return
         if self.tool=='text':
             result=self._text_dialog()
@@ -1227,6 +1253,21 @@ class ElectricalWorkApp:
             return
         if not self.dragging:return
         d=self.dragging
+        if d.get('mode')=='table_size':
+            el=next((i for i in self.doc['elements'] if i['id']==d['id']),None)
+            if el is None:return
+            from core import TABLE_MIN_SIZE,TABLE_MAX_SIZE
+            px,py=self._point(e)
+            xs,ys=table_bounds(el)
+            key,start=('table_cols',xs[d['index']]) if d['axis']=='col' else ('table_rows',ys[d['index']])
+            raw=(px if d['axis']=='col' else py)-start
+            size=max(TABLE_MIN_SIZE,min(TABLE_MAX_SIZE,int(round(raw/5)*5)))
+            if el[key][d['index']]!=size:
+                if not d['changed']:
+                    self._history();d['changed']=True
+                el[key][d['index']]=size
+                self._refresh_items([el['id']])
+            return
         if d.get('mode')=='annotation':
             item=next((i for i in self.doc['elements'] if i['id']==d['id']),None)
             if item is None:return
@@ -1356,15 +1397,22 @@ class ElectricalWorkApp:
         if hit and hit[0]=='element':
             self.selected=hit
             self._update_properties()
+            self._double_point=self._point(e)
             self.edit_selected_dialog()
+            self._double_point=None
 
     def on_motion(self,e):
         x,y=self._point(e)
         self._last_cursor=(x,y)
         self._cursor_inside=True
         if self.tool=='select' and not self.dragging and self._right is None:
-            # Cursor de movimiento solo sobre una etiqueta desplazable.
-            self.canvas.configure(cursor='fleur' if self._hit_annotation(e) else 'arrow')
+            # Cursor de movimiento solo sobre una etiqueta desplazable y de
+            # cambio de tamaño sobre los bordes de una tabla seleccionada.
+            border=self._table_border_at(e)
+            if border is not None:
+                self.canvas.configure(cursor='sb_h_double_arrow' if border[0]=='col' else 'sb_v_double_arrow')
+            else:
+                self.canvas.configure(cursor='fleur' if self._hit_annotation(e) else 'arrow')
             if self._style['resaltado'] and self.marquee_start is None:
                 hit=self._hit(e)
                 if hit!=self._hover:self._draw_hover(hit)
@@ -1461,6 +1509,154 @@ class ElectricalWorkApp:
         finally:
             self._fast_zoom=False
         return 'break'
+
+    # ------------------------------------------------------------------ tablas
+    def _table_dialog(self,item=None,focus=None):
+        """Editor de tabla: título, filas, columnas, medidas y textos.
+
+        Devuelve dict(title, cols, rows, cells, font_size) o None si se cancela.
+        """
+        from core import TABLE_MAX_ROWS,TABLE_MAX_COLS,TABLE_MIN_SIZE,TABLE_MAX_SIZE
+        data={'title':item.get('label','') if item else '',
+              'cols':list(item['table_cols']) if item else [150,150],
+              'rows':list(item['table_rows']) if item else [30,30,30],
+              'cells':[list(r) for r in item['table_cells']] if item else [['','']for _ in range(3)],
+              'font_size':item.get('font_size',12) if item else 12}
+        dialog=tk.Toplevel(self.root)
+        dialog.title('Editar tabla' if item else 'Nueva tabla')
+        dialog.transient(self.root);dialog.configure(bg='#f8fbfd')
+        panel=tk.Frame(dialog,bg='#f8fbfd',padx=16,pady=14);panel.pack(fill='both',expand=True)
+        top=tk.Frame(panel,bg='#f8fbfd');top.pack(fill='x')
+        tk.Label(top,text='Título',bg='#f8fbfd',fg=INK).grid(row=0,column=0,sticky='w')
+        title_var=tk.StringVar(value=data['title'])
+        tk.Entry(top,textvariable=title_var,width=40,font=(FONT,10)).grid(row=0,column=1,columnspan=5,sticky='we',padx=(6,0))
+        rows_var=tk.IntVar(value=len(data['rows']));cols_var=tk.IntVar(value=len(data['cols']))
+        font_var=tk.IntVar(value=data['font_size'])
+        for col,(caption,var,lo,hi) in enumerate((('Filas',rows_var,1,TABLE_MAX_ROWS),
+                                                  ('Columnas',cols_var,1,TABLE_MAX_COLS),
+                                                  ('Letra',font_var,6,40))):
+            tk.Label(top,text=caption,bg='#f8fbfd',fg=INK).grid(row=1,column=col*2,sticky='w',pady=(8,0))
+            tk.Spinbox(top,from_=lo,to=hi,textvariable=var,width=4,justify='center',
+                       font=(FONT,10)).grid(row=1,column=col*2+1,sticky='w',padx=(6,14),pady=(8,0))
+        tk.Label(panel,text='Anchura de cada columna (arriba) y altura de cada fila (izquierda), '
+                 f'en unidades de hoja: 10 = un paso de rejilla ({TABLE_MIN_SIZE}–{TABLE_MAX_SIZE}).',
+                 bg='#f8fbfd',fg=MUTED,font=(FONT,8),justify='left').pack(anchor='w',pady=(10,4))
+        outer=tk.Frame(panel,bg='#f8fbfd');outer.pack(fill='both',expand=True)
+        canvas=tk.Canvas(outer,bg='#f8fbfd',highlightthickness=0,width=200,height=100)
+        vbar=tk.Scrollbar(outer,orient='vertical',command=canvas.yview)
+        hbar=tk.Scrollbar(outer,orient='horizontal',command=canvas.xview)
+        canvas.configure(yscrollcommand=vbar.set,xscrollcommand=hbar.set)
+        canvas.grid(row=0,column=0,sticky='nsew');vbar.grid(row=0,column=1,sticky='ns');hbar.grid(row=1,column=0,sticky='ew')
+        outer.grid_rowconfigure(0,weight=1);outer.grid_columnconfigure(0,weight=1)
+        grid=tk.Frame(canvas,bg='#f8fbfd');canvas.create_window(0,0,window=grid,anchor='nw')
+        grid.bind('<Configure>',lambda e:canvas.configure(scrollregion=canvas.bbox('all')))
+        widgets={'cols':[],'rows':[],'cells':[]}
+        def harvest():
+            def num(var,old):
+                try:return float(var.get().replace(',','.'))
+                except ValueError:return old
+            if widgets['cols']:
+                data['cols']=[num(v,o) for v,o in zip(widgets['cols'],data['cols'])]
+                data['rows']=[num(v,o) for v,o in zip(widgets['rows'],data['rows'])]
+                data['cells']=[[v.get() for v in r] for r in widgets['cells']]
+        def build(*_):
+            harvest()
+            try:nr=max(1,min(TABLE_MAX_ROWS,int(rows_var.get())));nc=max(1,min(TABLE_MAX_COLS,int(cols_var.get())))
+            except (tk.TclError,ValueError):return
+            data['cols']=(data['cols']+[data['cols'][-1]]*nc)[:nc]
+            data['rows']=(data['rows']+[data['rows'][-1]]*nr)[:nr]
+            data['cells']=[(r+['']*nc)[:nc] for r in data['cells']]
+            data['cells']=(data['cells']+[['']*nc for _ in range(nr)])[:nr]
+            for w in grid.winfo_children():w.destroy()
+            widgets['cols']=[];widgets['rows']=[];widgets['cells']=[]
+            tk.Label(grid,text='',bg='#f8fbfd').grid(row=0,column=0)
+            for c,wv in enumerate(data['cols']):
+                v=tk.StringVar(value=f'{wv:g}');widgets['cols'].append(v)
+                tk.Entry(grid,textvariable=v,width=6,justify='center',bg='#e8f2fb',
+                         font=(FONT,9)).grid(row=0,column=c+1,padx=1,pady=(0,3))
+            for r,hv in enumerate(data['rows']):
+                v=tk.StringVar(value=f'{hv:g}');widgets['rows'].append(v)
+                tk.Entry(grid,textvariable=v,width=5,justify='center',bg='#e8f2fb',
+                         font=(FONT,9)).grid(row=r+1,column=0,padx=(0,4),pady=1)
+                row_vars=[]
+                for c in range(nc):
+                    cv=tk.StringVar(value=data['cells'][r][c]);row_vars.append(cv)
+                    ent=tk.Entry(grid,textvariable=cv,width=16,font=(FONT,10))
+                    ent.grid(row=r+1,column=c+1,padx=1,pady=1)
+                    if focus==(r,c):ent.after(50,ent.focus_set)
+                widgets['cells'].append(row_vars)
+            # La zona de celdas se ajusta a la tabla, con un máximo y barras.
+            grid.update_idletasks()
+            k=dpi_ui.ESCALA
+            max_w=dialog.winfo_screenwidth()*0.75;max_h=dialog.winfo_screenheight()*0.55
+            canvas.configure(width=min(grid.winfo_reqwidth(),max_w)/k,
+                             height=min(grid.winfo_reqheight(),max_h)/k)
+        rows_var.trace_add('write',build);cols_var.trace_add('write',build)
+        build()
+        result=[None]
+        def accept():
+            harvest()
+            candidate={'kind':'table','x':0,'y':0,'label':title_var.get().strip()[:240],
+                       'table_cols':data['cols'],'table_rows':data['rows'],
+                       'table_cells':data['cells'],'font_size':0}
+            try:
+                candidate['font_size']=int(font_var.get())
+                check_table(candidate)
+            except (ValueError,tk.TclError) as exc:
+                messagebox.showwarning('Tabla',str(exc) or 'Revisa los valores de la tabla.',parent=dialog)
+                return
+            result[0]={'title':candidate['label'],'cols':data['cols'],'rows':data['rows'],
+                       'cells':data['cells'],'font_size':candidate['font_size']}
+            dialog.destroy()
+        buttons=tk.Frame(panel,bg='#f8fbfd');buttons.pack(anchor='e',pady=(10,0))
+        tk.Button(buttons,text='Cancelar',command=dialog.destroy).pack(side='left',padx=5)
+        tk.Button(buttons,text='Aceptar',command=accept,bg=TEAL,fg='white').pack(side='left')
+        dialog.bind('<Escape>',lambda e:dialog.destroy())
+        dialog.protocol('WM_DELETE_WINDOW',dialog.destroy)
+        dialog.update_idletasks()
+        dialog.geometry(f'+{self.root.winfo_rootx()+_px(160)}+{self.root.winfo_rooty()+_px(120)}')
+        dialog.grab_set();self.root.wait_window(dialog)
+        return result[0]
+
+    @staticmethod
+    def _apply_table_data(item,data):
+        item.update(label=data['title'],table_cols=[int(v) if float(v).is_integer() else v for v in data['cols']],
+                    table_rows=[int(v) if float(v).is_integer() else v for v in data['rows']],
+                    table_cells=data['cells'],font_size=data['font_size'])
+
+    def _table_cell_at(self,item,point):
+        if point is None:return None
+        xs,ys=table_bounds(item);px,py=point
+        col=next((i for i in range(len(xs)-1) if xs[i]<=px<xs[i+1]),None)
+        row=next((i for i in range(len(ys)-1) if ys[i]<=py<ys[i+1]),None)
+        return (row,col) if row is not None and col is not None else None
+
+    def _edit_table(self,item):
+        data=self._table_dialog(item,focus=self._table_cell_at(item,self._double_point))
+        if data is None:return
+        before=deepcopy(item)
+        trial=deepcopy(item);self._apply_table_data(trial,data)
+        if trial==before:return
+        self._history()
+        self._apply_table_data(item,data)
+        self._changed()
+
+    def _table_border_at(self,e):
+        """Borde redimensionable de la tabla seleccionada bajo el cursor:
+        ('col', índice) para el borde derecho de una columna o ('row', índice)
+        para el borde inferior de una fila."""
+        el=self._selected_el()
+        if not el or el['kind']!='table' or self.multi_selected:return None
+        px,py=self._point(e)
+        tol=5*self._s/self.zoom
+        xs,ys=table_bounds(el)
+        if ys[0]-tol<=py<=ys[-1]+tol:
+            for i in range(1,len(xs)):
+                if abs(px-xs[i])<=tol:return ('col',i-1)
+        if xs[0]-tol<=px<=xs[-1]+tol:
+            for j in range(1,len(ys)):
+                if abs(py-ys[j])<=tol:return ('row',j-1)
+        return None
 
     def _text_dialog(self,item=None):
         """Fuente y tamaño del texto, también al editar mediante doble clic."""
@@ -1826,6 +2022,11 @@ class ElectricalWorkApp:
         cv.create_line(coords,fill='',width=max(6,8*self._s),tags=tags)
 
     def _selection_box(self,item):
+        if item['kind']=='table':
+            xs,ys=table_bounds(item)
+            top=ys[0]-(item.get('font_size',12)+14 if item.get('label') else 0)
+            x1,y1=self._xy(xs[0],top);x2,y2=self._xy(xs[-1],ys[-1])
+            return (x1-4,y1-4,x2+4,y2+4)
         xp,yp=self._xy(item['x'],item['y'])
         if item['kind']=='image':
             hw=item['width']*self.zoom/2;hh=item['height']*self.zoom/2
@@ -2222,11 +2423,12 @@ class ElectricalWorkApp:
             return
         el=self._selected_el()
         if el:
-            desc=('Texto libre' if el['kind']=='text' else SYMBOL_NAMES.get(el['kind'],'?'))
+            desc=('Texto libre' if el['kind']=='text' else 'Tabla' if el['kind']=='table'
+                  else SYMBOL_NAMES.get(el['kind'],'?'))
             self._selection_var.set(f'{desc} · {el.get("label", "")}')
             self._prop_var.set(el.get('label',''))
             self.edit_button.config(state='normal')
-            state='normal' if el['kind'] not in ('text','image') else 'disabled'
+            state='normal' if el['kind'] not in ('text','image','table') else 'disabled'
             self.rotate_left_button.config(state=state)
             self.rotate_right_button.config(state=state)
             self.duplicate_button.config(state='normal')
@@ -2335,6 +2537,7 @@ class ElectricalWorkApp:
                 return
             copy_item={'id':new_id(),'points':[[x+offset,y+offset] for x,y in pts]}
             if source.get('mode'):copy_item['mode']=source['mode']
+            if source.get('line_style'):copy_item['line_style']=source['line_style']
         self._history()
         collection.append(copy_item)
         self.selected=(typ,copy_item['id'])
@@ -2342,7 +2545,7 @@ class ElectricalWorkApp:
 
     def rotate_selected(self,direction=1):
         el=self._selected_el()
-        if not el or el['kind'] in ('text','image'):return
+        if not el or el['kind'] in ('text','image','table'):return
         self._history()
         rotate_element(self.doc,el['id'],direction)
         self._changed()
@@ -2517,6 +2720,9 @@ class ElectricalWorkApp:
     def edit_selected_dialog(self):
         el=self._selected_el()
         if not el:return
+        if el['kind']=='table':
+            self._edit_table(el)
+            return
         names=terminal_label_names(el)
         if el['kind'] in ('directional_terminal','directional_terminal_in'):
             self._edit_directional_terminal(el)

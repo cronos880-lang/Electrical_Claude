@@ -162,7 +162,7 @@ def annotation_positions(item):
     No alteran nunca la posición real de los puertos eléctricos.
     """
     kind=item['kind']
-    if kind in ('text','image'):return []
+    if kind in ('text','image','table'):return []
     scale=float(item.get('draw_scale',1.0))
     if scale!=1.0:
         original=dict(item);original.pop('draw_scale',None)
@@ -450,6 +450,77 @@ def make_text(x,y,text='Texto',font_family='Arial',font_size=14):
             'rotation':0,'label':text,'font_family':font_family,'font_size':font_size}
 
 
+# --- Tabla -------------------------------------------------------------------
+# (x, y) es la esquina superior izquierda. Anchuras y alturas en unidades de
+# página (10 = un paso de rejilla). ``label`` es el título opcional encima.
+TABLE_MAX_ROWS = 60
+TABLE_MAX_COLS = 20
+TABLE_MIN_SIZE = 10
+TABLE_MAX_SIZE = 1200
+
+
+def make_table(x, y, rows=3, cols=2, width=150, height=30, title='', font_size=12):
+    item={'id':new_id(),'kind':'table','x':snap(x),'y':snap(y),'rotation':0,
+          'label':title,'table_cols':[width]*cols,'table_rows':[height]*rows,
+          'table_cells':[['' for _ in range(cols)] for _ in range(rows)],
+          'font_size':font_size}
+    check_table(item)
+    return item
+
+
+def check_table(item):
+    cols=item.get('table_cols');rows=item.get('table_rows');cells=item.get('table_cells')
+    if (not isinstance(cols,list) or not isinstance(rows,list)
+            or not 1<=len(cols)<=TABLE_MAX_COLS or not 1<=len(rows)<=TABLE_MAX_ROWS):
+        raise ValueError(f'La tabla debe tener entre 1 y {TABLE_MAX_ROWS} filas y entre 1 y {TABLE_MAX_COLS} columnas.')
+    for v in cols+rows:
+        if type(v) not in (int,float) or not math.isfinite(v) or not TABLE_MIN_SIZE<=v<=TABLE_MAX_SIZE:
+            raise ValueError(f'Anchuras y alturas de tabla entre {TABLE_MIN_SIZE} y {TABLE_MAX_SIZE}.')
+    if (not isinstance(cells,list) or len(cells)!=len(rows)
+            or any(not isinstance(r,list) or len(r)!=len(cols) for r in cells)):
+        raise ValueError('Celdas de tabla inválidas.')
+    for r in cells:
+        for c in r:
+            if not isinstance(c,str) or len(c)>200 or any(ord(ch)<32 for ch in c):
+                raise ValueError('Texto de celda inválido (máximo 200 caracteres, una línea).')
+    size=item.get('font_size',12)
+    if type(size) is not int or not 6<=size<=40:
+        raise ValueError('Tamaño de letra de la tabla entre 6 y 40.')
+
+
+def table_bounds(item):
+    """Coordenadas de los bordes: (xs de columnas, ys de filas)."""
+    xs=[item['x']];ys=[item['y']]
+    for w in item['table_cols']:xs.append(xs[-1]+w)
+    for h in item['table_rows']:ys.append(ys[-1]+h)
+    return xs,ys
+
+
+def resize_table(item, rows, cols):
+    """Cambia filas/columnas conservando textos y medidas existentes."""
+    old_cols,old_rows=item['table_cols'],item['table_rows']
+    item['table_cols']=(old_cols+[old_cols[-1]]*cols)[:cols]
+    item['table_rows']=(old_rows+[old_rows[-1]]*rows)[:rows]
+    cells=[(r+['']*cols)[:cols] for r in item['table_cells']]
+    cells=(cells+[['']*cols for _ in range(rows)])[:rows]
+    item['table_cells']=cells
+    check_table(item)
+
+
+def table_shapes(item):
+    xs,ys=table_bounds(item)
+    shapes=[('line',xs[0],y,xs[-1],y) for y in ys]+[('line',x,ys[0],x,ys[-1]) for x in xs]
+    size=item.get('font_size',12)
+    for r,row in enumerate(item['table_cells']):
+        cy=(ys[r]+ys[r+1])/2
+        for c,text in enumerate(row):
+            if text:
+                shapes.append(('textcenter',(xs[c]+xs[c+1])/2,cy,text,size,'#1c3145'))
+    if item.get('label'):
+        shapes.append(('textcenter',(xs[0]+xs[-1])/2,ys[0]-size-4,item['label'],size+4,'#1c3145'))
+    return shapes
+
+
 def make_image(x,y,encoded,format,width,height):
     item={'id':new_id(),'kind':'image','x':snap(x),'y':snap(y),
           'rotation':0,'label':'','image_data':encoded,'image_format':format,
@@ -689,7 +760,7 @@ def _rotate(x,y,degrees):
 
 
 def port_positions(item):
-    if item['kind'] in ('text','image'): return []
+    if item['kind'] in ('text','image','table'): return []
     kind=item['kind']
     if kind in ('terminal','junction'):
         local=[(0,0)]
@@ -885,12 +956,14 @@ def validate_document(obj):
             raise ValueError('Estructura del proyecto inválida.')
     ids=set()
     for item in obj['elements']:
-        if not isinstance(item,dict) or item.get('kind') not in set(SYMBOL_NAMES)|{'text','image'}:
+        if not isinstance(item,dict) or item.get('kind') not in set(SYMBOL_NAMES)|{'text','image','table'}:
             raise ValueError('Elemento no reconocido.')
         if not isinstance(item.get('label'),str) or len(item['label'])>240:
             raise ValueError('Etiqueta inválida.')
         if float(item.get('draw_scale',1.0)) not in SUPPORTED_DRAW_SCALES:
             raise ValueError('Escala de elemento inválida.')
+        if item['kind']=='table':
+            check_table(item)
         if item['kind']=='text':
             family=item.get('font_family','Arial')
             sz=item.get('font_size',14)
@@ -1072,7 +1145,7 @@ def _compact_shapes(item, shapes):
     are snapped to GRID and the same coordinates are returned by port_positions.
     """
     scale=float(item.get('draw_scale',1.0))
-    if scale==1.0 or item['kind'] in ('text','image'):return shapes
+    if scale==1.0 or item['kind'] in ('text','image','table'):return shapes
     raw=dict(item);raw.pop('draw_scale',None)
     old_ports=port_positions(raw)
     new_ports=port_positions(item)
@@ -1248,6 +1321,7 @@ def symbol_shapes(item, include_annotations=True):
     if item['kind']=='text':
         return [('text',item['x'],item['y'],item['label'],item.get('font_size',14),'#1c3145',item.get('font_family','Arial'))]
     if item['kind']=='image':return []
+    if item['kind']=='table':return table_shapes(item)
     x,y,ang=item['x'],item['y'],item.get('rotation',0)
     def pos(a,b):
         da,db=_rotate(a,b,ang)
