@@ -69,6 +69,31 @@ class TableModel(unittest.TestCase):
             self.assertIn(b'DESCRIPCION', text)
 
 
+class TableOptions(unittest.TestCase):
+    def test_alignment_and_framed_title(self):
+        t = sample()
+        t['table_col_align'] = ['left', 'right']
+        t['table_title_align'] = 'left'
+        t['table_title_frame'] = True
+        core.check_table(t)
+        shapes = core.table_shapes(t)
+        texts = {s[3]: s for s in shapes if s[0] in ('text', 'textcenter', 'textend')}
+        self.assertEqual(texts['1'][0:2], ('text', 200 + core.TABLE_PAD))
+        self.assertEqual(texts['24v'][0:2], ('textend', 500 - core.TABLE_PAD))
+        self.assertEqual(texts['MANGUERA BOTONERA'][0], 'text')
+        box = core.table_title_box(t)
+        self.assertIn(('line', box[0], box[1], box[2], box[1]), shapes, 'recuadro del título')
+        resize_table(t, 3, 3)
+        self.assertEqual(t['table_col_align'], ['left', 'right', 'right'])
+
+    def test_invalid_options_rejected(self):
+        for bad in ({'table_title_align': 'diagonal'}, {'table_title_frame': 'si'},
+                    {'table_col_align': ['left']}):
+            t = dict(sample(), **bad)
+            with self.assertRaises(ValueError):
+                core.check_table(t)
+
+
 class TableGui(unittest.TestCase):
     def setUp(self):
         try:
@@ -101,7 +126,7 @@ class TableGui(unittest.TestCase):
         self.assertEqual((t['kind'], t['x'], t['y']), ('table', 300, 300))
         self.assertEqual(t['table_cols'], [100, 200])
         self.assertEqual(self.app.tool, 'select')
-        self.assertEqual(self.app.selected, ('element', t['id']))
+        self.assertIsNone(self.app.selected, 'tras aceptar la tabla queda sin seleccionar')
         self.app.undo()
         self.assertFalse(any(e['kind'] == 'table' for e in self.app.doc['elements']))
 
@@ -132,6 +157,29 @@ class TableGui(unittest.TestCase):
         self.app.undo()
         self.assertEqual(self.app.doc['elements'][0]['table_rows'][1], 30)
 
+    def _click(self, x, y):
+        wx, wy = self._w(x, y)
+        cv = self.app.canvas
+        cv.event_generate('<Motion>', x=wx, y=wy)
+        cv.event_generate('<ButtonPress-1>', x=wx, y=wy, time=tick())
+        cv.event_generate('<ButtonRelease-1>', x=wx, y=wy, time=tick())
+        self.root.update()
+
+    def test_deselect_with_escape_and_near_clicks(self):
+        t = sample()
+        self.app.doc['elements'] = [t]
+        for point in ((520, 250), (330, 150), (180, 245)):   # fuera del contorno real
+            self.app.selected = ('element', t['id'])
+            self.app.redraw()
+            self.root.update()
+            self._click(*point)
+            self.assertIsNone(self.app.selected, f'clic en {point} fuera de la tabla deselecciona')
+        self._click(300, 245)                                   # dentro: selecciona
+        self.assertEqual(self.app.selected, ('element', t['id']))
+        self.root.event_generate('<Escape>')
+        self.root.update()
+        self.assertIsNone(self.app.selected, 'Esc quita la selección')
+
     def test_double_click_opens_editor_on_clicked_cell(self):
         t = sample()
         self.app.doc['elements'] = [t]
@@ -155,7 +203,7 @@ class TableGui(unittest.TestCase):
         self.root.update()
         self.assertEqual(seen['focus'], (2, 1))
         self.assertEqual(t['table_cells'][2][1], 'paro-')
-        self.assertEqual(self.app.rotate_button.cget('state'), 'disabled')
+        self.assertIsNone(self.app.selected, 'tras editar queda sin seleccionar')
 
 
 if __name__ == '__main__':

@@ -28,7 +28,7 @@ from documentation import (
 from pdf_export import export_project_pdf
 from core import (
     PAGE_W,PAGE_H,GRID,SYMBOL_NAMES,DEFAULT_REFS,new_document,make_demo,selector_fixed_x,MAX_SELECTOR_POSITIONS,
-    make_symbol,make_wire,make_text,make_table,check_table,table_bounds,resize_table,repair_wires,make_dashed_wire,is_dashed,dash_segments,plc_names,DEFAULT_PLC_NAMES,make_image,move_element,move_wire,rotate_element,snap,new_id,plc_geometry,MAX_PLC_CHANNELS,
+    make_symbol,make_wire,make_text,make_table,check_table,table_bounds,table_title_box,resize_table,repair_wires,make_dashed_wire,is_dashed,dash_segments,plc_names,DEFAULT_PLC_NAMES,make_image,move_element,move_wire,rotate_element,snap,new_id,plc_geometry,MAX_PLC_CHANNELS,
     symbol_shapes,annotation_positions,_rotate,port_positions,wire_connection_target,junction_points,save_document,load_document,export_svg,make_straight_wire,make_rectangle_wire, terminal_label_names, get_terminal_labels, new_project, project_from_document, load_project, save_project, MAX_SHEETS,
 )
 
@@ -919,9 +919,24 @@ class ElectricalWorkApp:
         for oid in reversed(matches):
             tags=self.canvas.gettags(oid)
             for tag in tags:
-                if tag.startswith('element:'):return ('element',tag[8:])
+                if tag.startswith('element:'):
+                    if not self._table_contains(tag[8:],e):break
+                    return ('element',tag[8:])
                 if tag.startswith('wire:'):return ('wire',tag[5:])
         return None
+
+    def _table_contains(self,ident,e):
+        """Las tablas solo responden dentro de su contorno real (y su título):
+        la imagen que las dibuja tiene márgenes que no deben seleccionar."""
+        item=next((i for i in self.doc['elements'] if i['id']==ident),None)
+        if item is None or item['kind']!='table':return True
+        px,py=self._point(e)
+        tol=4*self._s/self.zoom
+        xs,ys=table_bounds(item)
+        top=ys[0]
+        box=table_title_box(item)
+        if box:top=box[1]
+        return xs[0]-tol<=px<=xs[-1]+tol and top-tol<=py<=ys[-1]+tol
 
     def _hit_annotation(self,e):
         """Detecta exclusivamente el texto, no la zona general del símbolo."""
@@ -1163,7 +1178,7 @@ class ElectricalWorkApp:
                 self._apply_table_data(item,data)
                 self._history()
                 self.doc['elements'].append(item)
-                self.selected=('element',item['id']);self.multi_selected.clear()
+                self.selected=None;self.multi_selected.clear()
                 self._set_tool('select')
                 self._changed()
             return
@@ -1521,7 +1536,12 @@ class ElectricalWorkApp:
               'cols':list(item['table_cols']) if item else [150,150],
               'rows':list(item['table_rows']) if item else [30,30,30],
               'cells':[list(r) for r in item['table_cells']] if item else [['','']for _ in range(3)],
-              'font_size':item.get('font_size',12) if item else 12}
+              'font_size':item.get('font_size',12) if item else 12,
+              'title_align':item.get('table_title_align','center') if item else 'center',
+              'title_frame':item.get('table_title_frame',False) if item else False}
+        data['col_align']=list(item.get('table_col_align',['center']*len(data['cols']))) if item else ['center']*len(data['cols'])
+        align_names={'left':'Izquierda','center':'Centro','right':'Derecha'}
+        align_keys={v:k for k,v in align_names.items()}
         dialog=tk.Toplevel(self.root)
         dialog.title('Editar tabla' if item else 'Nueva tabla')
         dialog.transient(self.root);dialog.configure(bg='#f8fbfd')
@@ -1530,6 +1550,14 @@ class ElectricalWorkApp:
         tk.Label(top,text='Título',bg='#f8fbfd',fg=INK).grid(row=0,column=0,sticky='w')
         title_var=tk.StringVar(value=data['title'])
         tk.Entry(top,textvariable=title_var,width=40,font=(FONT,10)).grid(row=0,column=1,columnspan=5,sticky='we',padx=(6,0))
+        title_align_var=tk.StringVar(value=align_names[data['title_align']])
+        title_frame_var=tk.BooleanVar(value=data['title_frame'])
+        trow=tk.Frame(top,bg='#f8fbfd');trow.grid(row=2,column=0,columnspan=6,sticky='w',pady=(8,0))
+        tk.Label(trow,text='Título:',bg='#f8fbfd',fg=INK).pack(side='left')
+        ttk.Combobox(trow,textvariable=title_align_var,values=list(align_names.values()),
+                     state='readonly',width=10).pack(side='left',padx=(6,12))
+        tk.Checkbutton(trow,text='Encuadrar título',variable=title_frame_var,bg='#f8fbfd',fg=INK,
+                       activebackground='#f8fbfd').pack(side='left')
         rows_var=tk.IntVar(value=len(data['rows']));cols_var=tk.IntVar(value=len(data['cols']))
         font_var=tk.IntVar(value=data['font_size'])
         for col,(caption,var,lo,hi) in enumerate((('Filas',rows_var,1,TABLE_MAX_ROWS),
@@ -1538,7 +1566,7 @@ class ElectricalWorkApp:
             tk.Label(top,text=caption,bg='#f8fbfd',fg=INK).grid(row=1,column=col*2,sticky='w',pady=(8,0))
             tk.Spinbox(top,from_=lo,to=hi,textvariable=var,width=4,justify='center',
                        font=(FONT,10)).grid(row=1,column=col*2+1,sticky='w',padx=(6,14),pady=(8,0))
-        tk.Label(panel,text='Anchura de cada columna (arriba) y altura de cada fila (izquierda), '
+        tk.Label(panel,text='Anchura y alineación de cada columna (arriba) y altura de cada fila (izquierda), '
                  f'en unidades de hoja: 10 = un paso de rejilla ({TABLE_MIN_SIZE}–{TABLE_MAX_SIZE}).',
                  bg='#f8fbfd',fg=MUTED,font=(FONT,8),justify='left').pack(anchor='w',pady=(10,4))
         outer=tk.Frame(panel,bg='#f8fbfd');outer.pack(fill='both',expand=True)
@@ -1550,7 +1578,7 @@ class ElectricalWorkApp:
         outer.grid_rowconfigure(0,weight=1);outer.grid_columnconfigure(0,weight=1)
         grid=tk.Frame(canvas,bg='#f8fbfd');canvas.create_window(0,0,window=grid,anchor='nw')
         grid.bind('<Configure>',lambda e:canvas.configure(scrollregion=canvas.bbox('all')))
-        widgets={'cols':[],'rows':[],'cells':[]}
+        widgets={'cols':[],'rows':[],'cells':[],'align':[]}
         def harvest():
             def num(var,old):
                 try:return float(var.get().replace(',','.'))
@@ -1559,6 +1587,7 @@ class ElectricalWorkApp:
                 data['cols']=[num(v,o) for v,o in zip(widgets['cols'],data['cols'])]
                 data['rows']=[num(v,o) for v,o in zip(widgets['rows'],data['rows'])]
                 data['cells']=[[v.get() for v in r] for r in widgets['cells']]
+                data['col_align']=[align_keys.get(v.get(),'center') for v in widgets['align']]
         def build(*_):
             harvest()
             try:nr=max(1,min(TABLE_MAX_ROWS,int(rows_var.get())));nc=max(1,min(TABLE_MAX_COLS,int(cols_var.get())))
@@ -1567,22 +1596,26 @@ class ElectricalWorkApp:
             data['rows']=(data['rows']+[data['rows'][-1]]*nr)[:nr]
             data['cells']=[(r+['']*nc)[:nc] for r in data['cells']]
             data['cells']=(data['cells']+[['']*nc for _ in range(nr)])[:nr]
+            data['col_align']=(data['col_align']+[data['col_align'][-1]]*nc)[:nc]
             for w in grid.winfo_children():w.destroy()
-            widgets['cols']=[];widgets['rows']=[];widgets['cells']=[]
+            widgets['cols']=[];widgets['rows']=[];widgets['cells']=[];widgets['align']=[]
             tk.Label(grid,text='',bg='#f8fbfd').grid(row=0,column=0)
             for c,wv in enumerate(data['cols']):
                 v=tk.StringVar(value=f'{wv:g}');widgets['cols'].append(v)
                 tk.Entry(grid,textvariable=v,width=6,justify='center',bg='#e8f2fb',
-                         font=(FONT,9)).grid(row=0,column=c+1,padx=1,pady=(0,3))
+                         font=(FONT,9)).grid(row=0,column=c+1,padx=1,pady=(0,2))
+                av=tk.StringVar(value=align_names[data['col_align'][c]]);widgets['align'].append(av)
+                ttk.Combobox(grid,textvariable=av,values=list(align_names.values()),state='readonly',
+                             width=9).grid(row=1,column=c+1,padx=1,pady=(0,4))
             for r,hv in enumerate(data['rows']):
                 v=tk.StringVar(value=f'{hv:g}');widgets['rows'].append(v)
                 tk.Entry(grid,textvariable=v,width=5,justify='center',bg='#e8f2fb',
-                         font=(FONT,9)).grid(row=r+1,column=0,padx=(0,4),pady=1)
+                         font=(FONT,9)).grid(row=r+2,column=0,padx=(0,4),pady=1)
                 row_vars=[]
                 for c in range(nc):
                     cv=tk.StringVar(value=data['cells'][r][c]);row_vars.append(cv)
                     ent=tk.Entry(grid,textvariable=cv,width=16,font=(FONT,10))
-                    ent.grid(row=r+1,column=c+1,padx=1,pady=1)
+                    ent.grid(row=r+2,column=c+1,padx=1,pady=1)
                     if focus==(r,c):ent.after(50,ent.focus_set)
                 widgets['cells'].append(row_vars)
             # La zona de celdas se ajusta a la tabla, con un máximo y barras.
@@ -1598,7 +1631,10 @@ class ElectricalWorkApp:
             harvest()
             candidate={'kind':'table','x':0,'y':0,'label':title_var.get().strip()[:240],
                        'table_cols':data['cols'],'table_rows':data['rows'],
-                       'table_cells':data['cells'],'font_size':0}
+                       'table_cells':data['cells'],'font_size':0,
+                       'table_title_align':align_keys.get(title_align_var.get(),'center'),
+                       'table_title_frame':bool(title_frame_var.get()),
+                       'table_col_align':data['col_align']}
             try:
                 candidate['font_size']=int(font_var.get())
                 check_table(candidate)
@@ -1606,7 +1642,10 @@ class ElectricalWorkApp:
                 messagebox.showwarning('Tabla',str(exc) or 'Revisa los valores de la tabla.',parent=dialog)
                 return
             result[0]={'title':candidate['label'],'cols':data['cols'],'rows':data['rows'],
-                       'cells':data['cells'],'font_size':candidate['font_size']}
+                       'cells':data['cells'],'font_size':candidate['font_size'],
+                       'title_align':candidate['table_title_align'],
+                       'title_frame':candidate['table_title_frame'],
+                       'col_align':data['col_align']}
             dialog.destroy()
         buttons=tk.Frame(panel,bg='#f8fbfd');buttons.pack(anchor='e',pady=(10,0))
         tk.Button(buttons,text='Cancelar',command=dialog.destroy).pack(side='left',padx=5)
@@ -1622,7 +1661,10 @@ class ElectricalWorkApp:
     def _apply_table_data(item,data):
         item.update(label=data['title'],table_cols=[int(v) if float(v).is_integer() else v for v in data['cols']],
                     table_rows=[int(v) if float(v).is_integer() else v for v in data['rows']],
-                    table_cells=data['cells'],font_size=data['font_size'])
+                    table_cells=data['cells'],font_size=data['font_size'],
+                    table_title_align=data.get('title_align','center'),
+                    table_title_frame=bool(data.get('title_frame',False)),
+                    table_col_align=list(data.get('col_align',['center']*len(data['cols']))))
 
     def _table_cell_at(self,item,point):
         if point is None:return None
@@ -1636,9 +1678,12 @@ class ElectricalWorkApp:
         if data is None:return
         before=deepcopy(item)
         trial=deepcopy(item);self._apply_table_data(trial,data)
-        if trial==before:return
+        if trial==before:
+            self.selected=None;self._update_properties();self.redraw()
+            return
         self._history()
         self._apply_table_data(item,data)
+        self.selected=None;self.multi_selected.clear()
         self._changed()
 
     def _table_border_at(self,e):
@@ -2024,7 +2069,8 @@ class ElectricalWorkApp:
     def _selection_box(self,item):
         if item['kind']=='table':
             xs,ys=table_bounds(item)
-            top=ys[0]-(item.get('font_size',12)+14 if item.get('label') else 0)
+            box=table_title_box(item)
+            top=box[1] if box else ys[0]
             x1,y1=self._xy(xs[0],top);x2,y2=self._xy(xs[-1],ys[-1])
             return (x1-4,y1-4,x2+4,y2+4)
         xp,yp=self._xy(item['x'],item['y'])
@@ -2463,7 +2509,15 @@ class ElectricalWorkApp:
         self.root.title(f'Electrical Work · {name}{" *" if self.dirty else ""} · COMPACTO V0.5.6 PRUEBA')
 
     def return_to_pointer(self,event=None):
-        """Esc siempre desactiva la herramienta de dibujo actual."""
+        """Esc desactiva la herramienta de dibujo; con el Puntero ya activo y
+        sin nada pendiente, quita la selección."""
+        if self.tool=='select' and self.pending_wire is None and not self.dragging:
+            if self.selected or self.multi_selected:
+                self.selected=None;self.multi_selected.clear()
+                self._update_properties()
+                self._status_var.set('Sin selección')
+                self.redraw()
+            return 'break'
         self.cancel_pending()
         self._set_tool('select')
         return 'break'

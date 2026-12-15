@@ -457,6 +457,8 @@ TABLE_MAX_ROWS = 60
 TABLE_MAX_COLS = 20
 TABLE_MIN_SIZE = 10
 TABLE_MAX_SIZE = 1200
+TABLE_ALIGNS = ('left', 'center', 'right')
+TABLE_PAD = 6          # margen interior del texto alineado a un lado
 
 
 def make_table(x, y, rows=3, cols=2, width=150, height=30, title='', font_size=12):
@@ -486,6 +488,13 @@ def check_table(item):
     size=item.get('font_size',12)
     if type(size) is not int or not 6<=size<=40:
         raise ValueError('Tamaño de letra de la tabla entre 6 y 40.')
+    if item.get('table_title_align','center') not in TABLE_ALIGNS:
+        raise ValueError('Alineación del título inválida.')
+    if not isinstance(item.get('table_title_frame',False),bool):
+        raise ValueError('Encuadre del título inválido.')
+    aligns=item.get('table_col_align',['center']*len(cols))
+    if not isinstance(aligns,list) or len(aligns)!=len(cols) or any(a not in TABLE_ALIGNS for a in aligns):
+        raise ValueError('Alineación de columnas inválida.')
 
 
 def table_bounds(item):
@@ -504,20 +513,47 @@ def resize_table(item, rows, cols):
     cells=[(r+['']*cols)[:cols] for r in item['table_cells']]
     cells=(cells+[['']*cols for _ in range(rows)])[:rows]
     item['table_cells']=cells
+    if 'table_col_align' in item:
+        aligns=item['table_col_align']
+        item['table_col_align']=(aligns+[aligns[-1]]*cols)[:cols]
     check_table(item)
+
+
+def table_title_box(item):
+    """(x1, y1, x2, y2) del recuadro del título encima de la tabla, o None."""
+    if not item.get('label'):return None
+    xs,ys=table_bounds(item)
+    size=item.get('font_size',12)+4
+    height=max(TABLE_MIN_SIZE,round(size*2))
+    return (xs[0],ys[0]-height,xs[-1],ys[0])
+
+
+def _aligned_text(align,x1,x2,y,text,size):
+    if align=='left':return ('text',x1+TABLE_PAD,y,text,size,'#1c3145')
+    if align=='right':return ('textend',x2-TABLE_PAD,y,text,size,'#1c3145')
+    return ('textcenter',(x1+x2)/2,y,text,size,'#1c3145')
 
 
 def table_shapes(item):
     xs,ys=table_bounds(item)
     shapes=[('line',xs[0],y,xs[-1],y) for y in ys]+[('line',x,ys[0],x,ys[-1]) for x in xs]
     size=item.get('font_size',12)
+    aligns=item.get('table_col_align',['center']*len(xs[1:]))
     for r,row in enumerate(item['table_cells']):
         cy=(ys[r]+ys[r+1])/2
         for c,text in enumerate(row):
             if text:
-                shapes.append(('textcenter',(xs[c]+xs[c+1])/2,cy,text,size,'#1c3145'))
-    if item.get('label'):
-        shapes.append(('textcenter',(xs[0]+xs[-1])/2,ys[0]-size-4,item['label'],size+4,'#1c3145'))
+                shapes.append(_aligned_text(aligns[c],xs[c],xs[c+1],cy,text,size))
+    box=table_title_box(item)
+    if box:
+        x1,y1,x2,y2=box
+        if item.get('table_title_frame'):
+            # Recuadro del título: comparte el borde superior de la tabla.
+            shapes+=[('line',x1,y1,x2,y1),('line',x1,y1,x1,y2),('line',x2,y1,x2,y2)]
+            cy=(y1+y2)/2
+        else:
+            cy=ys[0]-size-4
+        shapes.append(_aligned_text(item.get('table_title_align','center'),x1,x2,cy,item['label'],size+4))
     return shapes
 
 

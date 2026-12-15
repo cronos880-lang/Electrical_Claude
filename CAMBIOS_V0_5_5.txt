@@ -15,6 +15,12 @@ TABLAS
 - Compatibilidad: los proyectos con tablas necesitan la V0.5.6 o posterior
   (la V0.5.5 no reconoce el elemento «tabla»).
 - Corrección: al duplicar un cable discontinuo, la copia salía continua.
+- Título: opción «Encuadrar título» (recuadro del ancho de la tabla) y
+  alineación izquierda / centro / derecha.
+- Alineación de texto por columna (izquierda / centro / derecha).
+- Selección: tras aceptar el editor (al crear o al editar) la tabla queda sin
+  seleccionar; la tabla solo responde dentro de su contorno real y su título;
+  Esc con el Puntero quita la selección de cualquier elemento.
 
 CABLE DISCONTINUO (TIERRA / PE)
 - Nueva herramienta «Cable discontinuo» en el desplegable de Líneas (cuarta
