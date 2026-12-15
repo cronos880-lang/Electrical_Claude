@@ -275,35 +275,64 @@ class TableEditorGui(unittest.TestCase):
             yield c
             yield from self._walk(c)
 
-    def test_drag_range_bold_and_hide_title(self):
-        t = sample()
-        result = {}
+    def _open(self, item, step):
+        done = {}
 
-        def step():
+        def run():
             top = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)][-1]
-            widgets = list(self._walk(top))
-            entries = [w for w in widgets if isinstance(w, tk.Entry) and int(w.cget('width')) == 16]
-            # entries: 2 de cabecera + 3x2 celdas, en orden de creación.
-            head0, cell01, cell11 = entries[0], entries[3], entries[5]
+            try:
+                step(top, list(self._walk(top)))
+                done['ok'] = True
+            finally:
+                # Nunca dejar el diálogo abierto (bloquearía la prueba).
+                if top.winfo_exists():
+                    next(w for w in self._walk(top) if isinstance(w, tk.Button) and w.cget('text') == 'Aceptar').invoke()
+        self.root.after(200, run)
+        data = self.app._table_dialog(item)
+        self.assertTrue(done.get('ok'), 'el paso de la prueba se completó')
+        return data
+
+    def test_bold_only_selected_word(self):
+        t = sample()
+        t['table_cells'][0][1] = 'Esto es una prueba'
+
+        def step(top, widgets):
+            fields = [w for w in widgets if isinstance(w, tk.Text)]
+            # 0: título, 1-2: cabecera, 3..: celdas por filas.
+            cell = fields[3 + 1]
+            self.assertEqual(cell.get('1.0', 'end-1c'), 'Esto es una prueba')
+            cell.focus_force(); top.update()
+            cell.tag_add('sel', '1.12', '1.18')            # «prueba»
+            next(w for w in widgets if isinstance(w, tk.Button) and w.cget('text') == 'Negrita').invoke()
+            self.assertEqual(cell.tag_ranges('b')[0].string if hasattr(cell.tag_ranges('b')[0], 'string')
+                             else str(cell.tag_ranges('b')[0]), '1.12')
+        data = self._open(t, step)
+        self.assertEqual(data['spans'].get('0,1'), [[12, 18]])
+        self.app._apply_table_data(t, data)
+        core.check_table(t)
+        self.assertEqual(t['table_spans'], {'0,1': [[12, 18]]})
+        rich = [s for s in core.table_shapes(t) if s[0] == 'rtext']
+        self.assertEqual(rich[0][3], (('Esto es una ', False), ('prueba', True)))
+
+    def test_range_of_cells_whole_bold_and_hide_title(self):
+        t = sample()
+
+        def step(top, widgets):
+            fields = [w for w in widgets if isinstance(w, tk.Text)]
+            head0, cell11 = fields[1], fields[3 + 3]
             top.update()
-            head0.event_generate('<ButtonPress-1>', x=5, y=5)
-            x = cell11.winfo_rootx() - head0.winfo_rootx() + 5
-            y = cell11.winfo_rooty() - head0.winfo_rooty() + 5
-            head0.event_generate('<B1-Motion>', x=x, y=y, warp=True)
+            head0.event_generate('<ButtonPress-1>', x=3, y=3)
+            head0.event_generate('<B1-Motion>', x=cell11.winfo_rootx() - head0.winfo_rootx() + 5,
+                                 y=cell11.winfo_rooty() - head0.winfo_rooty() + 5, warp=True)
             top.update()
-            button = lambda text: next(w for w in widgets if isinstance(w, tk.Button) and w.cget('text') == text)
-            button('Negrita').invoke()
-            check = next(w for w in widgets if isinstance(w, tk.Checkbutton) and w.cget('text') == 'Mostrar título')
-            check.invoke()
-            result['ok'] = True
-            button('Aceptar').invoke()
-        self.root.after(200, step)
-        data = self.app._table_dialog(t)
-        self.assertTrue(result.get('ok'))
-        self.assertEqual(data['header_bold'], [True, True])
-        self.assertEqual(data['bold'][0], [True, True])
-        self.assertEqual(data['bold'][1], [True, True])
-        self.assertEqual(data['bold'][2], [False, False])
+            head0.tag_remove('sel', '1.0', 'end')
+            top.focus_set(); top.update()
+            next(w for w in widgets if isinstance(w, tk.Button) and w.cget('text') == 'Negrita').invoke()
+            next(w for w in widgets if isinstance(w, tk.Checkbutton) and w.cget('text') == 'Mostrar título').invoke()
+        data = self._open(t, step)
+        self.assertEqual(data['spans'].get('h,0'), [[0, len('NUMERO DE CABLE')]])
+        self.assertEqual(data['spans'].get('1,1'), [[0, len('paro+')]])
+        self.assertNotIn('2,0', data['spans'])
         self.assertFalse(data['show_title'])
 
 

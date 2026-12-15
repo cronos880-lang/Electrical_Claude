@@ -100,6 +100,21 @@ class PDFPage:
         self.add(f'{_color(color)} rg')
         self.ops.append(b'BT /'+code.encode()+f' {size:.3f} Tf 1 0 0 -1 {x:.3f} {y+size*.35:.3f} Tm '.encode()+_pdf_string(value)+b' Tj ET')
         self.add('Q')
+    def rich_text(self,x,y,runs,size=12,color=INK,align='left'):
+        """Una línea con tramos normales y en negrita (Helvetica/Helvetica-Bold)."""
+        runs=[(str(t),b) for t,b in runs if t]
+        if not runs:return
+        total=sum(_text_width(t,size,b) for t,b in runs)
+        if align=='center':x-=total/2
+        elif align=='right':x-=total
+        self.add('q')
+        self.add(f'{_color(color)} rg')
+        parts=[f'BT 1 0 0 -1 {x:.3f} {y+size*.35:.3f} Tm '.encode()]
+        for text,bold in runs:
+            parts.append(('/F2' if bold else '/F1').encode()+f' {size:.3f} Tf '.encode()+_pdf_string(text)+b' Tj ')
+        parts.append(b'ET')
+        self.ops.append(b''.join(parts))
+        self.add('Q')
     def image(self,item):
         try:
             from PIL import Image
@@ -210,6 +225,9 @@ def _sheet_page(doc,sheet_number,total):
                 page.poly(shape[1],INK,stroke,INK if typ=='filledpolygon' else None)
             elif typ in ('circle','dot'):
                 page.circle(shape[1],shape[2],shape[3],INK,stroke,INK if typ=='dot' else None)
+            elif typ=='rtext':
+                _,x,y,runs,size,color,align=shape
+                page.rich_text(x,y,runs,size,color,align)
             elif typ in ('text','textcenter','textend'):
                 _,x,y,value,size,color,*rest=shape
                 family,bold=split_family(rest[0] if rest else None)

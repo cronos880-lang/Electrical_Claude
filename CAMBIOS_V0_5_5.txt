@@ -35,9 +35,11 @@ TABLAS
   arrastra con el ratón.
 - Casillas «Mostrar título» y «Mostrar cabecera»: si se ocultan, el texto se
   conserva para volver a mostrarlo.
-- Negrita: en el editor se marca un rango arrastrando el ratón (o con Mayús)
-  sobre celdas y cabecera, y se pulsa «Negrita» (Ctrl+B). El título tiene su
-  propia casilla de negrita. Igual en pantalla, PDF y SVG.
+- Negrita parcial: en el editor se selecciona con el ratón la palabra o el
+  trozo de texto dentro de una casilla (título, cabecera o celda) y se pulsa
+  «Negrita» (Ctrl+B); solo ese texto queda en negrita y se ve así en el propio
+  editor. Sin texto seleccionado, se aplica a la casilla entera o al rango de
+  casillas marcado arrastrando entre ellas. Igual en pantalla, PDF y SVG.
 - Selección: tras aceptar el editor (al crear o al editar) la tabla queda sin
   seleccionar; la tabla solo responde dentro de su contorno real y su título;
   Esc con el Puntero quita la selección de cualquier elemento.

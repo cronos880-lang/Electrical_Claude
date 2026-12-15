@@ -1555,8 +1555,18 @@ class ElectricalWorkApp:
               'header':list(it['table_header']) if it.get('table_header') is not None else ['']*ncols,
               'header_height':it.get('table_header_height',30),
               'header_bold':list(it.get('table_header_bold',[False]*ncols)),
-              'bold':[list(r) for r in it['table_bold']] if it.get('table_bold') else [[False]*ncols for _ in range(nrows)],
               'col_align':list(it.get('table_col_align',['center']*ncols))}
+        # Negritas por tramo de texto: 't' título, 'h,c' cabecera, 'r,c' celda.
+        spans={k:[list(p) for p in v] for k,v in it.get('table_spans',{}).items()}
+        def whole(key,text):
+            if text:spans[key]=[[0,len(text)]]
+        if it.get('table_title_bold'):whole('t',data['title'])
+        for c,b in enumerate(it.get('table_header_bold',[])):
+            if b:whole(f'h,{c}',data['header'][c])
+        for r,row in enumerate(it.get('table_bold') or []):
+            for c,b in enumerate(row):
+                if b:whole(f'{r},{c}',data['cells'][r][c])
+        data['spans']=spans
         align_names={'left':'Izquierda','center':'Centro','right':'Derecha'}
         align_keys={v:k for k,v in align_names.items()}
         dialog=tk.Toplevel(self.root)
@@ -1567,18 +1577,37 @@ class ElectricalWorkApp:
         opt=dict(bg='#f8fbfd',fg=INK,activebackground='#f8fbfd')
         # --- Título ---
         tk.Label(top,text='Título',bg='#f8fbfd',fg=INK).grid(row=0,column=0,sticky='w')
-        title_var=tk.StringVar(value=data['title'])
-        tk.Entry(top,textvariable=title_var,width=40,font=(FONT,10)).grid(row=0,column=1,columnspan=5,sticky='we',padx=(6,0))
+        base_font=tkfont.Font(family=FONT,size=10);bold_font=tkfont.Font(family=FONT,size=10,weight='bold')
+        rich_fields={}
+        def rich(parent,key,text,width):
+            """Campo de una línea que muestra la negrita por tramos."""
+            w=tk.Text(parent,width=width,height=1,wrap='none',font=base_font,relief='solid',bd=1,
+                      undo=True,padx=3,pady=2)
+            w.tag_configure('b',font=bold_font)
+            w.insert('1.0',text)
+            for a,b in data['spans'].get(key,[]):w.tag_add('b',f'1.{a}',f'1.{b}')
+            w.bind('<Return>',lambda e:'break')
+            w.bind('<KP_Enter>',lambda e:'break')
+            w.bind('<Tab>',lambda e:(e.widget.tk_focusNext().focus_set(),'break')[1])
+            w.bind('<Shift-Tab>',lambda e:(e.widget.tk_focusPrev().focus_set(),'break')[1])
+            rich_fields[key]=w
+            return w
+        def read_rich(w):
+            text=w.get('1.0','end-1c').replace('\n',' ')
+            ranges=w.tag_ranges('b');out=[]
+            for a,b in zip(ranges[0::2],ranges[1::2]):
+                out.append([int(str(a).split('.')[1]),int(str(b).split('.')[1])])
+            return text,out
+        title_widget=rich(top,'t',data['title'],40)
+        title_widget.grid(row=0,column=1,columnspan=5,sticky='we',padx=(6,0))
         trow=tk.Frame(top,bg='#f8fbfd');trow.grid(row=1,column=0,columnspan=6,sticky='w',pady=(6,0))
         show_title_var=tk.BooleanVar(value=data['show_title'])
-        title_bold_var=tk.BooleanVar(value=data['title_bold'])
         title_frame_var=tk.BooleanVar(value=data['title_frame'])
         title_align_var=tk.StringVar(value=align_names[data['title_align']])
         tk.Checkbutton(trow,text='Mostrar título',variable=show_title_var,**opt).pack(side='left')
         ttk.Combobox(trow,textvariable=title_align_var,values=list(align_names.values()),
                      state='readonly',width=10).pack(side='left',padx=(10,8))
         tk.Checkbutton(trow,text='Encuadrar',variable=title_frame_var,**opt).pack(side='left')
-        tk.Checkbutton(trow,text='Negrita',variable=title_bold_var,**opt).pack(side='left',padx=(8,0))
         # --- Tamaño y cabecera ---
         rows_var=tk.IntVar(value=len(data['rows']));cols_var=tk.IntVar(value=len(data['cols']))
         font_var=tk.IntVar(value=data['font_size'])
@@ -1592,9 +1621,9 @@ class ElectricalWorkApp:
         tk.Checkbutton(srow,text='Mostrar cabecera',variable=show_header_var,**opt).pack(side='left')
         # --- Negrita ---
         brow=tk.Frame(panel,bg='#f8fbfd');brow.pack(fill='x',pady=(10,2))
-        tk.Label(brow,text='Marca celdas arrastrando con el ratón (como en Excel) y pulsa Negrita. '
-                 'Fila gris: cabecera. Azul: anchura y alineación de columnas y altura de filas '
-                 '(10 = un paso de rejilla).',
+        tk.Label(brow,text='Negrita (Ctrl+B): selecciona con el ratón la palabra o el texto dentro de una casilla '
+                 '(o marca varias casillas arrastrando entre ellas) y pulsa Negrita. Fila gris: cabecera. '
+                 'Azul: anchura y alineación de columnas y altura de filas (10 = un paso de rejilla).',
                  bg='#f8fbfd',fg=MUTED,font=(FONT,8),justify='left',wraplength=_px(560)).pack(side='left')
         outer=tk.Frame(panel,bg='#f8fbfd');outer.pack(fill='both',expand=True)
         canvas=tk.Canvas(outer,bg='#f8fbfd',highlightthickness=0,width=200,height=100)
@@ -1607,14 +1636,11 @@ class ElectricalWorkApp:
         grid.bind('<Configure>',lambda e:canvas.configure(scrollregion=canvas.bbox('all')))
         widgets={'cols':[],'rows':[],'cells':[],'align':[],'header':[],'header_h':None,'entries':{}}
         selection={'cells':set(),'anchor':None}
-        base_font=tkfont.Font(family=FONT,size=10);bold_font=tkfont.Font(family=FONT,size=10,weight='bold')
-        def is_bold(cell):
-            r,c=cell
-            return data['header_bold'][c] if r<0 else data['bold'][r][c]
+        def key_of(cell):
+            return f'h,{cell[1]}' if cell[0]<0 else f'{cell[0]},{cell[1]}'
         def paint():
             for cell,ent in widgets['entries'].items():
-                ent.configure(bg='#cfe4f7' if cell in selection['cells'] else ('#eef2f5' if cell[0]<0 else 'white'),
-                              font=bold_font if is_bold(cell) else base_font)
+                ent.configure(bg='#cfe4f7' if cell in selection['cells'] else ('#eef2f5' if cell[0]<0 else 'white'))
         def harvest():
             def num(var,old):
                 try:return float(var.get().replace(',','.'))
@@ -1622,10 +1648,15 @@ class ElectricalWorkApp:
             if widgets['cols']:
                 data['cols']=[num(v,o) for v,o in zip(widgets['cols'],data['cols'])]
                 data['rows']=[num(v,o) for v,o in zip(widgets['rows'],data['rows'])]
-                data['cells']=[[v.get() for v in r] for r in widgets['cells']]
-                data['header']=[v.get() for v in widgets['header']]
                 data['header_height']=num(widgets['header_h'],data['header_height'])
                 data['col_align']=[align_keys.get(v.get(),'center') for v in widgets['align']]
+                for cell,w in widgets['entries'].items():
+                    if not w.winfo_exists():continue
+                    text,ranges=read_rich(w)
+                    if cell[0]<0:data['header'][cell[1]]=text
+                    else:data['cells'][cell[0]][cell[1]]=text
+                    if ranges:data['spans'][key_of(cell)]=ranges
+                    else:data['spans'].pop(key_of(cell),None)
         def cell_of(widget):
             return next((cell for cell,ent in widgets['entries'].items() if ent is widget),None)
         def drag_to(cell):
@@ -1642,16 +1673,33 @@ class ElectricalWorkApp:
         def motion(event):
             target=cell_of(dialog.winfo_containing(event.x_root,event.y_root))
             if target is not None:drag_to(target)
+        def covered(w,start,end):
+            """¿Está todo el tramo [start, end) en negrita?"""
+            i=start
+            while w.compare(i,'<',end):
+                if 'b' not in w.tag_names(i):return False
+                i=w.index(f'{i}+1c')
+            return True
         def toggle_bold():
-            cells=selection['cells'] or ({cell_of(dialog.focus_get())}-{None})
-            if not cells:return
-            value=not all(is_bold(c) for c in cells)
-            for r,c in cells:
-                if r<0:data['header_bold'][c]=value
-                else:data['bold'][r][c]=value
-            paint()
+            w=dialog.focus_get()
+            if isinstance(w,tk.Text) and w.tag_ranges('sel'):
+                # Solo el texto seleccionado dentro de la casilla.
+                a,b=w.index('sel.first'),w.index('sel.last')
+                if covered(w,a,b):w.tag_remove('b',a,b)
+                else:w.tag_add('b',a,b)
+                return 'break'
+            targets=[widgets['entries'][c] for c in selection['cells'] if c in widgets['entries']]
+            if not targets and isinstance(w,tk.Text):targets=[w]
+            if not targets:return 'break'
+            value=not all(covered(t,'1.0','end-1c') for t in targets if t.get('1.0','end-1c'))
+            for t in targets:
+                if value:t.tag_add('b','1.0','end-1c')
+                else:t.tag_remove('b','1.0','end-1c')
+            return 'break'
         def cell_entry(var,cell,row,col):
-            ent=tk.Entry(grid,textvariable=var,width=16,font=base_font,relief='solid',bd=1)
+            # Ancho de la casilla proporcional al de su columna en la tabla.
+            chars=max(10,min(44,round(data['cols'][cell[1]]/8)))
+            ent=rich(grid,key_of(cell),var.get(),chars)
             ent.grid(row=row,column=col,padx=1,pady=1)
             ent.bind('<ButtonPress-1>',lambda e,c=cell:press(e,c),add='+')
             ent.bind('<B1-Motion>',motion,add='+')
@@ -1665,8 +1713,6 @@ class ElectricalWorkApp:
             data['rows']=(data['rows']+[data['rows'][-1]]*nr)[:nr]
             data['cells']=[(r+['']*nc)[:nc] for r in data['cells']]
             data['cells']=(data['cells']+[['']*nc for _ in range(nr)])[:nr]
-            data['bold']=[(r+[False]*nc)[:nc] for r in data['bold']]
-            data['bold']=(data['bold']+[[False]*nc for _ in range(nr)])[:nr]
             data['header']=(data['header']+['']*nc)[:nc]
             data['header_bold']=(data['header_bold']+[False]*nc)[:nc]
             data['col_align']=(data['col_align']+[data['col_align'][-1]]*nc)[:nc]
@@ -1706,22 +1752,29 @@ class ElectricalWorkApp:
             canvas.configure(width=min(grid.winfo_reqwidth(),max_w)/k,
                              height=min(grid.winfo_reqheight(),max_h)/k)
         rows_var.trace_add('write',build);cols_var.trace_add('write',build)
-        self._btn(brow,'Negrita',toggle_bold,bg='#edf3f7',fg=INK,padx=10,pady=4).pack(side='right')
-        dialog.bind('<Control-b>',lambda e:toggle_bold())
-        dialog.bind('<Control-n>',lambda e:(toggle_bold(),'break')[1])
+        bold_button=self._btn(brow,'Negrita',toggle_bold,bg='#edf3f7',fg=INK,padx=10,pady=4)
+        bold_button.configure(takefocus=0,font=(FONT,10,'bold'))
+        bold_button.pack(side='left',padx=(0,10),before=brow.winfo_children()[0])
+        dialog.bind_all('<Control-b>',lambda e:toggle_bold() if e.widget.winfo_toplevel() is dialog else None)
+        dialog.bind('<Destroy>',lambda e:dialog.unbind_all('<Control-b>') if e.widget is dialog else None)
         build()
         result=[None]
         def accept():
             harvest()
             try:fs=int(font_var.get())
             except (ValueError,tk.TclError):fs=0
-            out={'title':title_var.get().strip()[:240],'cols':data['cols'],'rows':data['rows'],
+            title_text,title_ranges=read_rich(title_widget)
+            stripped=title_text.lstrip();shift=len(title_text)-len(stripped)
+            title_text=stripped.rstrip()[:240]
+            if title_ranges:data['spans']['t']=[[a-shift,b-shift] for a,b in title_ranges]
+            else:data['spans'].pop('t',None)
+            out={'title':title_text,'cols':data['cols'],'rows':data['rows'],
                  'cells':data['cells'],'font_size':fs,
                  'title_align':align_keys.get(title_align_var.get(),'center'),
-                 'title_frame':bool(title_frame_var.get()),'title_bold':bool(title_bold_var.get()),
+                 'title_frame':bool(title_frame_var.get()),'spans':data['spans'],
                  'show_title':bool(show_title_var.get()),'show_header':bool(show_header_var.get()),
                  'header':data['header'],'header_height':data['header_height'],
-                 'header_bold':data['header_bold'],'bold':data['bold'],'col_align':data['col_align']}
+                 'col_align':data['col_align']}
             candidate={'kind':'table','x':0,'y':0}
             self._apply_table_data(candidate,out)
             try:check_table(candidate)
@@ -1752,11 +1805,18 @@ class ElectricalWorkApp:
                         table_header_height=int(hh) if float(hh).is_integer() else hh,
                         table_show_header=bool(data.get('show_header',True)),
                         table_show_title=bool(data.get('show_title',True)),
-                        table_title_bold=bool(data.get('title_bold',False)),
-                        table_header_bold=[bool(v) for v in data.get('header_bold',[False]*len(data['cols']))])
-            bold=[[bool(v) for v in r] for r in data.get('bold',[])]
-            if any(any(r) for r in bold):item['table_bold']=bold
-            else:item.pop('table_bold',None)
+                        )
+        if 'spans' in data:
+            from core import normalize_spans,_span_text
+            for key in ('table_bold','table_header_bold','table_title_bold'):item.pop(key,None)
+            spans={}
+            for key,ranges in data['spans'].items():
+                text=_span_text(item,key)
+                if text:
+                    clean=normalize_spans(ranges,len(text))
+                    if clean:spans[key]=clean
+            if spans:item['table_spans']=spans
+            else:item.pop('table_spans',None)
 
     def _table_cell_at(self,item,point):
         """Celda (fila, columna) bajo el punto; fila -1 = cabecera."""
@@ -2325,6 +2385,17 @@ class ElectricalWorkApp:
             self.canvas.create_oval(px-r,py-r,px+r,py+r,
                    fill=color if typ=='dot' else 'white',outline=color,
                    width=max(1.0,1.55*self.zoom),tags=tags)
+        elif typ=='rtext':
+            # Sin Pillow: tramos normales/negrita uno tras otro con medidas de Tk.
+            _,x,y,runs,size,fg,align=shape
+            px_size=self._sheet_px(max(5,round(size*self.zoom/self._s)))
+            fonts={b:tkfont.Font(family=FONT,size=px_size,weight='bold' if b else 'normal') for b in (False,True)}
+            widths=[fonts[b].measure(t) for t,b in runs]
+            sx,sy=self._xy(x,y)
+            sx-=sum(widths)/2 if align=='center' else sum(widths) if align=='right' else 0
+            for (t,b),w in zip(runs,widths):
+                self.canvas.create_text(sx,sy,text=t,anchor='w',fill=fg,font=fonts[b],tags=tags)
+                sx+=w
         elif typ in ('text','textcenter','textend'):
             _,x,y,text,size,fg,*family=shape
             fam,bold=split_family(family[0] if family else None)

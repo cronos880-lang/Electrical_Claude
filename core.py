@@ -463,6 +463,29 @@ TABLE_PAD = 6          # margen interior del texto alineado a un lado
 BOLD = '|bold'         # sufijo de familia tipográfica: texto en negrita
 
 
+def text_runs(text, spans):
+    """Divide ``text`` en tramos [(texto, negrita), ...] según ``spans``
+    (lista de [inicio, fin) en caracteres)."""
+    marks=[False]*len(text)
+    for a,b in spans or ():
+        for i in range(max(0,a),min(len(text),b)):marks[i]=True
+    runs=[]
+    for ch,bold in zip(text,marks):
+        if runs and runs[-1][1]==bold:runs[-1]=(runs[-1][0]+ch,bold)
+        else:runs.append((ch,bold))
+    return tuple(runs)
+
+
+def normalize_spans(spans, length):
+    """Ordena, recorta y une tramos solapados o contiguos."""
+    out=[]
+    for a,b in sorted((max(0,int(a)),min(length,int(b))) for a,b in spans or ()):
+        if a>=b:continue
+        if out and a<=out[-1][1]:out[-1][1]=max(out[-1][1],b)
+        else:out.append([a,b])
+    return out
+
+
 def split_family(family):
     """('Arial|bold') -> ('Arial', True); ('|bold') -> (None, True)."""
     if isinstance(family,str) and family.endswith(BOLD):
@@ -526,6 +549,33 @@ def check_table(item):
     if bold is not None and (not isinstance(bold,list) or len(bold)!=len(rows)
             or any(not isinstance(r,list) or len(r)!=len(cols) or any(not isinstance(v,bool) for v in r) for r in bold)):
         raise ValueError('Negrita de celdas inválida.')
+    spans=item.get('table_spans',{})
+    if not isinstance(spans,dict) or len(spans)>(len(rows)+1)*len(cols)+1:
+        raise ValueError('Negritas de texto inválidas.')
+    for key,ranges in spans.items():
+        text=_span_text(item,key)
+        if text is None or not isinstance(ranges,list) or len(ranges)>100:
+            raise ValueError('Negritas de texto inválidas.')
+        for pair in ranges:
+            if (not isinstance(pair,list) or len(pair)!=2 or any(type(v) is not int for v in pair)
+                    or not 0<=pair[0]<pair[1]<=len(text)):
+                raise ValueError('Tramo de negrita fuera del texto.')
+
+
+def _span_text(item, key):
+    """Texto al que se refiere una clave de ``table_spans``:
+    't' título, 'h,c' cabecera, 'r,c' celda. None si no existe."""
+    try:
+        if key=='t':return item.get('label','')
+        part,col=key.split(',');col=int(col)
+        if not 0<=col<len(item['table_cols']):return None
+        if part=='h':
+            header=item.get('table_header')
+            return header[col] if header is not None else None
+        row=int(part)
+        return item['table_cells'][row][col] if 0<=row<len(item['table_rows']) else None
+    except (ValueError,AttributeError,IndexError,KeyError):
+        return None
 
 
 def table_has_header(item):
@@ -566,6 +616,8 @@ def resize_table(item, rows, cols):
     if 'table_bold' in item:
         bold=[(r+[False]*cols)[:cols] for r in item['table_bold']]
         item['table_bold']=(bold+[[False]*cols for _ in range(rows)])[:rows]
+    if 'table_spans' in item:
+        item['table_spans']={k:v for k,v in item['table_spans'].items() if _span_text(item,k)}
     check_table(item)
 
 
@@ -578,7 +630,14 @@ def table_title_box(item):
     return (xs[0],ys[0]-height,xs[-1],ys[0])
 
 
-def _aligned_text(align,x1,x2,y,text,size,bold=False):
+def _aligned_text(align,x1,x2,y,text,size,bold=False,spans=None):
+    if spans:
+        runs=text_runs(text,spans)
+        if len(runs)>1:
+            # Texto mixto normal/negrita: cada salida lo compone con sus métricas.
+            ax=x1+TABLE_PAD if align=='left' else x2-TABLE_PAD if align=='right' else (x1+x2)/2
+            return ('rtext',ax,y,runs,size,'#1c3145',align)
+        bold=runs[0][1]
     extra=(BOLD,) if bold else ()
     if align=='left':return ('text',x1+TABLE_PAD,y,text,size,'#1c3145')+extra
     if align=='right':return ('textend',x2-TABLE_PAD,y,text,size,'#1c3145')+extra
@@ -591,19 +650,20 @@ def table_shapes(item):
     size=item.get('font_size',12)
     aligns=item.get('table_col_align',['center']*len(xs[1:]))
     off=1 if table_has_header(item) else 0
+    spans=item.get('table_spans',{})
     if off:
         hbold=item.get('table_header_bold',[False]*len(aligns))
         cy=(ys[0]+ys[1])/2
         for c,text in enumerate(item['table_header']):
             if text:
-                shapes.append(_aligned_text(aligns[c],xs[c],xs[c+1],cy,text,size,hbold[c]))
+                shapes.append(_aligned_text(aligns[c],xs[c],xs[c+1],cy,text,size,hbold[c],spans.get(f'h,{c}')))
     bold=item.get('table_bold')
     for r,row in enumerate(item['table_cells']):
         cy=(ys[r+off]+ys[r+off+1])/2
         for c,text in enumerate(row):
             if text:
                 shapes.append(_aligned_text(aligns[c],xs[c],xs[c+1],cy,text,size,
-                                            bool(bold and bold[r][c])))
+                                            bool(bold and bold[r][c]),spans.get(f'{r},{c}')))
     box=table_title_box(item)
     if box:
         x1,y1,x2,y2=box
@@ -614,7 +674,7 @@ def table_shapes(item):
         else:
             cy=ys[0]-size-4
         shapes.append(_aligned_text(item.get('table_title_align','center'),x1,x2,cy,item['label'],size+4,
-                                    item.get('table_title_bold',False)))
+                                    item.get('table_title_bold',False),spans.get('t')))
     return shapes
 
 
@@ -1502,6 +1562,12 @@ def _svg_shape(shape):
         font=svg_escape(fam or 'Arial, sans-serif')+('" font-weight="bold' if bold else '')
         anch=' text-anchor="middle" dominant-baseline="middle"' if typ=='textcenter' else ' text-anchor="end"' if typ=='textend' else ''
         return f'<text x="{x}" y="{y}" font-size="{size}" fill="{color}" stroke="none" font-family="{font}"{anch}>{svg_escape(text)}</text>'
+    if typ=='rtext':
+        _,x,y,runs,size,color,align=shape
+        anch={'center':' text-anchor="middle"','right':' text-anchor="end"'}.get(align,'')
+        parts=''.join((f'<tspan font-weight="bold">{svg_escape(t)}</tspan>' if b else svg_escape(t)) for t,b in runs)
+        return (f'<text x="{x}" y="{y}" font-size="{size}" fill="{color}" stroke="none" '
+                f'font-family="Arial, sans-serif" dominant-baseline="middle"{anch} xml:space="preserve">{parts}</text>')
     raise ValueError('Primitive not supported')
 
 

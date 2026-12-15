@@ -164,7 +164,7 @@ def shapes_key(shapes, ox, oy):
             out.append((typ, tuple((round(x - ox, 4), round(y - oy, 4)) for x, y in shape[1])))
         elif typ in ('circle', 'dot'):
             out.append((typ, round(shape[1] - ox, 4), round(shape[2] - oy, 4), shape[3]))
-        elif typ in ('text', 'textcenter', 'textend'):
+        elif typ in ('text', 'textcenter', 'textend', 'rtext'):
             out.append((typ, round(shape[1] - ox, 4), round(shape[2] - oy, 4)) + tuple(shape[3:]))
     return tuple(out)
 
@@ -179,7 +179,8 @@ def origin_phase(ox, oy, zoom):
 def _text_box(shape, zoom):
     x, y = shape[1:3]
     size = shape[4]
-    approx = max(12, len(str(shape[3])) * size * .7)
+    text = ''.join(t for t, _ in shape[3]) if shape[0] == 'rtext' else str(shape[3])
+    approx = max(12, len(text) * size * .7)
     return [(x - approx, y - size), (x + approx, y + size)]
 
 
@@ -211,7 +212,7 @@ def render(shapes, zoom, ink='#21364c', width=None, origin=(0, 0), stroke=STROKE
         elif typ in ('circle', 'dot'):
             x, y, r = shape[1:4]
             bounds += [local(x - r, y - r), local(x + r, y + r)]
-        elif typ in ('text', 'textend', 'textcenter'):
+        elif typ in ('text', 'textend', 'textcenter', 'rtext'):
             bounds += [local(*p) for p in _text_box(shape, 1)]
     if not bounds:
         return None
@@ -304,12 +305,23 @@ def render(shapes, zoom, ink='#21364c', width=None, origin=(0, 0), stroke=STROKE
                 # Mismo criterio que la V0.5.3: el trazo queda dentro del radio,
                 # de modo que bornes y anillos conservan su tamaño en pantalla.
                 ellipse(cx, cy, radius, fill=white, outline=linecolor, width=thick)
-        elif typ in ('text', 'textcenter', 'textend'):
+        elif typ in ('text', 'textcenter', 'textend', 'rtext'):
             texts.append(shape)
     image = image.reduce(SS)
     if texts:
         draw = ImageDraw.Draw(image)
         for shape in texts:
+            if shape[0] == 'rtext':
+                _, x, y, runs, size, color, text_align = shape
+                xx, yy = px(x, y)
+                fonts = {b: _font(size * zoom, None, b) for b in (False, True)}
+                widths = [fonts[b].getlength(t) for t, b in runs]
+                start = xx - (sum(widths) / 2 if text_align == 'center'
+                              else sum(widths) if text_align == 'right' else 0)
+                for (t, b), w in zip(runs, widths):
+                    draw.text((start, yy), t, font=fonts[b], fill=(*_color(color), 255), anchor='lm')
+                    start += w
+                continue
             typ, x, y, label, size, color, *family = shape
             xx, yy = px(x, y)
             fam, bold = _split(family[0] if family else None)
