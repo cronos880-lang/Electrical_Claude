@@ -30,6 +30,14 @@ TABLAS
 - Título: opción «Encuadrar título» (recuadro del ancho de la tabla) y
   alineación izquierda / centro / derecha.
 - Alineación de texto por columna (izquierda / centro / derecha).
+- Fila de cabecera propia (con su altura, editable y alineada como su
+  columna), entre el título y las celdas. Su borde inferior también se
+  arrastra con el ratón.
+- Casillas «Mostrar título» y «Mostrar cabecera»: si se ocultan, el texto se
+  conserva para volver a mostrarlo.
+- Negrita: en el editor se marca un rango arrastrando el ratón (o con Mayús)
+  sobre celdas y cabecera, y se pulsa «Negrita» (Ctrl+B). El título tiene su
+  propia casilla de negrita. Igual en pantalla, PDF y SVG.
 - Selección: tras aceptar el editor (al crear o al editar) la tabla queda sin
   seleccionar; la tabla solo responde dentro de su contorno real y su título;
   Esc con el Puntero quita la selección de cualquier elemento.

@@ -24,20 +24,57 @@ def tick():
 
 
 def sample():
+    # Cabecera propia (y=200-230) y tres filas de celdas (230-320).
     t = make_table(200, 200, rows=3, cols=2, title='MANGUERA BOTONERA')
-    t['table_cells'] = [['NUMERO DE CABLE', 'DESCRIPCION'], ['1', '24v'], ['2', 'paro+']]
+    t['table_header'] = ['NUMERO DE CABLE', 'DESCRIPCION']
+    t['table_cells'] = [['1', '24v'], ['2', 'paro+'], ['3', 'marcha']]
     return t
 
 
 class TableModel(unittest.TestCase):
     def test_bounds_and_resize_keep_text(self):
         t = sample()
-        self.assertEqual(table_bounds(t), ([200, 350, 500], [200, 230, 260, 290]))
+        self.assertEqual(table_bounds(t), ([200, 350, 500], [200, 230, 260, 290, 320]))
         resize_table(t, 4, 3)
         self.assertEqual(len(t['table_rows']), 4)
-        self.assertEqual(t['table_cells'][1], ['1', '24v', ''])
+        self.assertEqual(t['table_cells'][0], ['1', '24v', ''])
+        self.assertEqual(t['table_header'], ['NUMERO DE CABLE', 'DESCRIPCION', ''])
         resize_table(t, 2, 1)
-        self.assertEqual(t['table_cells'], [['NUMERO DE CABLE'], ['1']])
+        self.assertEqual(t['table_cells'], [['1'], ['2']])
+
+    def test_show_hide_title_and_header(self):
+        t = sample()
+        texts = lambda: [s[3] for s in core.table_shapes(t) if s[0].startswith('text')]
+        self.assertIn('MANGUERA BOTONERA', texts())
+        self.assertIn('DESCRIPCION', texts())
+        t['table_show_header'] = False
+        t['table_show_title'] = False
+        self.assertEqual(table_bounds(t)[1], [200, 230, 260, 290])
+        self.assertNotIn('DESCRIPCION', texts())
+        self.assertNotIn('MANGUERA BOTONERA', texts())
+        self.assertIsNone(core.table_title_box(t))
+        core.check_table(t)
+
+    def test_bold_cells_header_and_title(self):
+        t = sample()
+        t['table_header_bold'] = [True, False]
+        t['table_bold'] = [[False, True], [False, False], [False, False]]
+        t['table_title_bold'] = True
+        core.check_table(t)
+        bold = {s[3] for s in core.table_shapes(t) if s[0].startswith('text') and s[-1] == core.BOLD}
+        self.assertEqual(bold, {'NUMERO DE CABLE', '24v', 'MANGUERA BOTONERA'})
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = core.new_document()
+            doc['elements'] = [t]
+            core.export_svg(doc, Path(tmp) / 'b.svg')
+            self.assertIn('font-weight="bold"', (Path(tmp) / 'b.svg').read_text(encoding='utf-8'))
+            project = core.new_project('B')
+            project['sheets'][0]['elements'] = [t]
+            export_project_pdf(project, Path(tmp) / 'b.pdf')
+            raw = (Path(tmp) / 'b.pdf').read_bytes()
+            body = b''.join(zlib.decompress(m) for m in
+                            re.findall(rb'stream\r?\n(.*?)\r?\nendstream', raw, re.S) if m[:1] == b'x')
+            self.assertIn(b'/F2', body, 'usa la fuente negrita del PDF')
 
     def test_validation(self):
         doc = core.new_document()
@@ -67,6 +104,7 @@ class TableModel(unittest.TestCase):
             text = raw + b''.join(zlib.decompress(m) for m in
                                   re.findall(rb'stream\r?\n(.*?)\r?\nendstream', raw, re.S) if m[:1] == b'x')
             self.assertIn(b'DESCRIPCION', text)
+            self.assertIn(b'marcha', text)
 
 
 class TableOptions(unittest.TestCase):
@@ -146,14 +184,23 @@ class TableGui(unittest.TestCase):
         self.root.update()
         self.assertEqual(t['table_cols'][0], 200)
         self.assertEqual((t['x'], t['y']), (200, 200), 'la tabla no se mueve')
-        # Borde inferior de la segunda fila (y=260) -> 280.
-        bx, by = self._w(300, 260)
-        _, by2 = self._w(300, 280)
+        # Borde inferior de la segunda fila de celdas (y=290) -> 310.
+        bx, by = self._w(300, 290)
+        _, by2 = self._w(300, 310)
         cv.event_generate('<ButtonPress-1>', x=bx, y=by, time=tick())
         cv.event_generate('<B1-Motion>', x=bx, y=by2, time=tick())
         cv.event_generate('<ButtonRelease-1>', x=bx, y=by2, time=tick())
         self.root.update()
         self.assertEqual(t['table_rows'][1], 50)
+        # Borde inferior de la cabecera (y=230) -> 240.
+        hx, hy = self._w(300, 230)
+        _, hy2 = self._w(300, 240)
+        cv.event_generate('<ButtonPress-1>', x=hx, y=hy, time=tick())
+        cv.event_generate('<B1-Motion>', x=hx, y=hy2, time=tick())
+        cv.event_generate('<ButtonRelease-1>', x=hx, y=hy2, time=tick())
+        self.root.update()
+        self.assertEqual(t['table_header_height'], 40)
+        self.app.undo()
         self.app.undo()
         self.assertEqual(self.app.doc['elements'][0]['table_rows'][1], 30)
 
@@ -191,7 +238,7 @@ class TableGui(unittest.TestCase):
             seen['focus'] = focus
             data = {'title': item['label'], 'cols': item['table_cols'], 'rows': item['table_rows'],
                     'cells': [r[:] for r in item['table_cells']], 'font_size': 12}
-            data['cells'][2][1] = 'paro-'
+            data['cells'][1][1] = 'paro-'
             return data
         self.app._table_dialog = fake
         wx, wy = self._w(420, 275)
@@ -201,9 +248,63 @@ class TableGui(unittest.TestCase):
             kind = '<ButtonPress-1>' if dt in (0, 120) else '<ButtonRelease-1>'
             cv.event_generate(kind, x=wx, y=wy, time=t0 + dt)
         self.root.update()
-        self.assertEqual(seen['focus'], (2, 1))
-        self.assertEqual(t['table_cells'][2][1], 'paro-')
+        self.assertEqual(seen['focus'], (1, 1))
+        self.assertEqual(t['table_cells'][1][1], 'paro-')
         self.assertIsNone(self.app.selected, 'tras editar queda sin seleccionar')
+
+
+class TableEditorGui(unittest.TestCase):
+    """Editor real: selección de rango arrastrando y botón Negrita."""
+
+    def setUp(self):
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f'Tkinter sin pantalla: {exc}')
+        self.root.geometry('1400x900')
+        from electrical_work import ElectricalWorkApp
+        self.app = ElectricalWorkApp(self.root)
+        self.root.update()
+
+    def tearDown(self):
+        if hasattr(self, 'root'):
+            self.root.destroy()
+
+    def _walk(self, w):
+        for c in w.winfo_children():
+            yield c
+            yield from self._walk(c)
+
+    def test_drag_range_bold_and_hide_title(self):
+        t = sample()
+        result = {}
+
+        def step():
+            top = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)][-1]
+            widgets = list(self._walk(top))
+            entries = [w for w in widgets if isinstance(w, tk.Entry) and int(w.cget('width')) == 16]
+            # entries: 2 de cabecera + 3x2 celdas, en orden de creación.
+            head0, cell01, cell11 = entries[0], entries[3], entries[5]
+            top.update()
+            head0.event_generate('<ButtonPress-1>', x=5, y=5)
+            x = cell11.winfo_rootx() - head0.winfo_rootx() + 5
+            y = cell11.winfo_rooty() - head0.winfo_rooty() + 5
+            head0.event_generate('<B1-Motion>', x=x, y=y, warp=True)
+            top.update()
+            button = lambda text: next(w for w in widgets if isinstance(w, tk.Button) and w.cget('text') == text)
+            button('Negrita').invoke()
+            check = next(w for w in widgets if isinstance(w, tk.Checkbutton) and w.cget('text') == 'Mostrar título')
+            check.invoke()
+            result['ok'] = True
+            button('Aceptar').invoke()
+        self.root.after(200, step)
+        data = self.app._table_dialog(t)
+        self.assertTrue(result.get('ok'))
+        self.assertEqual(data['header_bold'], [True, True])
+        self.assertEqual(data['bold'][0], [True, True])
+        self.assertEqual(data['bold'][1], [True, True])
+        self.assertEqual(data['bold'][2], [False, False])
+        self.assertFalse(data['show_title'])
 
 
 if __name__ == '__main__':

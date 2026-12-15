@@ -460,12 +460,22 @@ TABLE_MIN_SIZE = 10
 TABLE_MAX_SIZE = 1200
 TABLE_ALIGNS = ('left', 'center', 'right')
 TABLE_PAD = 6          # margen interior del texto alineado a un lado
+BOLD = '|bold'         # sufijo de familia tipográfica: texto en negrita
+
+
+def split_family(family):
+    """('Arial|bold') -> ('Arial', True); ('|bold') -> (None, True)."""
+    if isinstance(family,str) and family.endswith(BOLD):
+        return (family[:-len(BOLD)] or None),True
+    return family,False
 
 
 def make_table(x, y, rows=3, cols=2, width=150, height=30, title='', font_size=12):
     item={'id':new_id(),'kind':'table','x':snap(x),'y':snap(y),'rotation':0,
           'label':title,'table_cols':[width]*cols,'table_rows':[height]*rows,
           'table_cells':[['' for _ in range(cols)] for _ in range(rows)],
+          'table_header':['' for _ in range(cols)],'table_header_height':height,
+          'table_show_header':True,'table_show_title':True,
           'font_size':font_size}
     check_table(item)
     return item
@@ -496,12 +506,44 @@ def check_table(item):
     aligns=item.get('table_col_align',['center']*len(cols))
     if not isinstance(aligns,list) or len(aligns)!=len(cols) or any(a not in TABLE_ALIGNS for a in aligns):
         raise ValueError('Alineación de columnas inválida.')
+    header=item.get('table_header')
+    if header is not None:
+        if not isinstance(header,list) or len(header)!=len(cols):
+            raise ValueError('Cabecera de tabla inválida.')
+        for c in header:
+            if not isinstance(c,str) or len(c)>200 or any(ord(ch)<32 for ch in c):
+                raise ValueError('Texto de cabecera inválido (máximo 200 caracteres, una línea).')
+        hh=item.get('table_header_height',30)
+        if type(hh) not in (int,float) or not math.isfinite(hh) or not TABLE_MIN_SIZE<=hh<=TABLE_MAX_SIZE:
+            raise ValueError(f'Altura de cabecera entre {TABLE_MIN_SIZE} y {TABLE_MAX_SIZE}.')
+        hb=item.get('table_header_bold',[False]*len(cols))
+        if not isinstance(hb,list) or len(hb)!=len(cols) or any(not isinstance(v,bool) for v in hb):
+            raise ValueError('Negrita de cabecera inválida.')
+    for key in ('table_show_header','table_show_title','table_title_bold'):
+        if not isinstance(item.get(key,True),bool):
+            raise ValueError('Opción de tabla inválida.')
+    bold=item.get('table_bold')
+    if bold is not None and (not isinstance(bold,list) or len(bold)!=len(rows)
+            or any(not isinstance(r,list) or len(r)!=len(cols) or any(not isinstance(v,bool) for v in r) for r in bold)):
+        raise ValueError('Negrita de celdas inválida.')
+
+
+def table_has_header(item):
+    return item.get('table_header') is not None and item.get('table_show_header',True)
+
+
+def table_has_title(item):
+    return bool(item.get('label')) and item.get('table_show_title',True)
 
 
 def table_bounds(item):
-    """Coordenadas de los bordes: (xs de columnas, ys de filas)."""
+    """Coordenadas de los bordes: (xs de columnas, ys de líneas horizontales).
+
+    Si la cabecera está visible, ys[0]–ys[1] es la cabecera y las filas de
+    celdas empiezan en ys[1]."""
     xs=[item['x']];ys=[item['y']]
     for w in item['table_cols']:xs.append(xs[-1]+w)
+    if table_has_header(item):ys.append(ys[-1]+item.get('table_header_height',30))
     for h in item['table_rows']:ys.append(ys[-1]+h)
     return xs,ys
 
@@ -517,22 +559,30 @@ def resize_table(item, rows, cols):
     if 'table_col_align' in item:
         aligns=item['table_col_align']
         item['table_col_align']=(aligns+[aligns[-1]]*cols)[:cols]
+    if item.get('table_header') is not None:
+        item['table_header']=(item['table_header']+['']*cols)[:cols]
+        if 'table_header_bold' in item:
+            item['table_header_bold']=(item['table_header_bold']+[False]*cols)[:cols]
+    if 'table_bold' in item:
+        bold=[(r+[False]*cols)[:cols] for r in item['table_bold']]
+        item['table_bold']=(bold+[[False]*cols for _ in range(rows)])[:rows]
     check_table(item)
 
 
 def table_title_box(item):
     """(x1, y1, x2, y2) del recuadro del título encima de la tabla, o None."""
-    if not item.get('label'):return None
+    if not table_has_title(item):return None
     xs,ys=table_bounds(item)
     size=item.get('font_size',12)+4
     height=max(TABLE_MIN_SIZE,round(size*2))
     return (xs[0],ys[0]-height,xs[-1],ys[0])
 
 
-def _aligned_text(align,x1,x2,y,text,size):
-    if align=='left':return ('text',x1+TABLE_PAD,y,text,size,'#1c3145')
-    if align=='right':return ('textend',x2-TABLE_PAD,y,text,size,'#1c3145')
-    return ('textcenter',(x1+x2)/2,y,text,size,'#1c3145')
+def _aligned_text(align,x1,x2,y,text,size,bold=False):
+    extra=(BOLD,) if bold else ()
+    if align=='left':return ('text',x1+TABLE_PAD,y,text,size,'#1c3145')+extra
+    if align=='right':return ('textend',x2-TABLE_PAD,y,text,size,'#1c3145')+extra
+    return ('textcenter',(x1+x2)/2,y,text,size,'#1c3145')+extra
 
 
 def table_shapes(item):
@@ -540,11 +590,20 @@ def table_shapes(item):
     shapes=[('line',xs[0],y,xs[-1],y) for y in ys]+[('line',x,ys[0],x,ys[-1]) for x in xs]
     size=item.get('font_size',12)
     aligns=item.get('table_col_align',['center']*len(xs[1:]))
+    off=1 if table_has_header(item) else 0
+    if off:
+        hbold=item.get('table_header_bold',[False]*len(aligns))
+        cy=(ys[0]+ys[1])/2
+        for c,text in enumerate(item['table_header']):
+            if text:
+                shapes.append(_aligned_text(aligns[c],xs[c],xs[c+1],cy,text,size,hbold[c]))
+    bold=item.get('table_bold')
     for r,row in enumerate(item['table_cells']):
-        cy=(ys[r]+ys[r+1])/2
+        cy=(ys[r+off]+ys[r+off+1])/2
         for c,text in enumerate(row):
             if text:
-                shapes.append(_aligned_text(aligns[c],xs[c],xs[c+1],cy,text,size))
+                shapes.append(_aligned_text(aligns[c],xs[c],xs[c+1],cy,text,size,
+                                            bool(bold and bold[r][c])))
     box=table_title_box(item)
     if box:
         x1,y1,x2,y2=box
@@ -554,7 +613,8 @@ def table_shapes(item):
             cy=(y1+y2)/2
         else:
             cy=ys[0]-size-4
-        shapes.append(_aligned_text(item.get('table_title_align','center'),x1,x2,cy,item['label'],size+4))
+        shapes.append(_aligned_text(item.get('table_title_align','center'),x1,x2,cy,item['label'],size+4,
+                                    item.get('table_title_bold',False)))
     return shapes
 
 
@@ -1438,7 +1498,8 @@ def _svg_shape(shape):
         return f'<circle cx="{x}" cy="{y}" r="{r}"'+(' fill="#17324b"' if typ=='dot' else ' fill="white"')+' />'
     if typ in ('text','textcenter','textend'):
         _,x,y,text,size,color,*family=shape
-        font=svg_escape(family[0] if family else 'Arial, sans-serif')
+        fam,bold=split_family(family[0] if family else None)
+        font=svg_escape(fam or 'Arial, sans-serif')+('" font-weight="bold' if bold else '')
         anch=' text-anchor="middle" dominant-baseline="middle"' if typ=='textcenter' else ' text-anchor="end"' if typ=='textend' else ''
         return f'<text x="{x}" y="{y}" font-size="{size}" fill="{color}" stroke="none" font-family="{font}"{anch}>{svg_escape(text)}</text>'
     raise ValueError('Primitive not supported')

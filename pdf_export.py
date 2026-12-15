@@ -10,7 +10,7 @@ import base64
 import zlib
 import math
 
-from core import PAGE_W, validate_project, symbol_shapes, junction_points
+from core import PAGE_W, validate_project, symbol_shapes, junction_points, split_family
 from page_layout import paper_height, guide_geometry, GREEN, title_block_geometry
 from documentation import documentation_rows
 
@@ -212,9 +212,10 @@ def _sheet_page(doc,sheet_number,total):
                 page.circle(shape[1],shape[2],shape[3],INK,stroke,INK if typ=='dot' else None)
             elif typ in ('text','textcenter','textend'):
                 _,x,y,value,size,color,*rest=shape
-                page.text(x,y,value,size,color,False,
+                family,bold=split_family(rest[0] if rest else None)
+                page.text(x,y,value,size,color,bold,
                           'center' if typ=='textcenter' else 'right' if typ=='textend' else 'left',
-                          rest[0] if rest else 'Arial')
+                          family or 'Arial')
     for x,y in junction_points(doc):page.circle(x,y,dot_radius,INK,1,INK)
     # Cajetín compacto compartido con el editor y SVG.
     border='#9fbbca'

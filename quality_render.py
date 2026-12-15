@@ -58,6 +58,13 @@ _font_paths = {}
 _font_objects = {}
 
 
+def _split(family):
+    """Familia con sufijo «|bold» (ver core.BOLD) -> (familia, negrita)."""
+    if isinstance(family, str) and family.endswith('|bold'):
+        return (family[:-5] or None), True
+    return family, False
+
+
 def stroke_px(zoom, stroke=STROKE):
     """Grosor uniforme en píxeles enteros para la escala de pantalla."""
     return max(1, int(round(stroke * zoom)))
@@ -305,7 +312,8 @@ def render(shapes, zoom, ink='#21364c', width=None, origin=(0, 0), stroke=STROKE
         for shape in texts:
             typ, x, y, label, size, color, *family = shape
             xx, yy = px(x, y)
-            draw.text((xx, yy), str(label), font=_font(size * zoom, family[0] if family else None),
+            fam, bold = _split(family[0] if family else None)
+            draw.text((xx, yy), str(label), font=_font(size * zoom, fam, bold),
                       fill=(*_color(color), 255), anchor={'text': 'lm', 'textcenter': 'mm', 'textend': 'rm'}[typ])
     return image, left, top
 
@@ -319,7 +327,8 @@ def render_label(shape, zoom, origin=(0, 0)):
         return None
     ox, oy = origin
     _ix, _iy, fx, fy = origin_phase(ox, oy, zoom)
-    font = _font(size * zoom, family[0] if family else None)
+    fam, bold = _split(family[0] if family else None)
+    font = _font(size * zoom, fam, bold)
     anchor = {'text': 'lm', 'textcenter': 'mm', 'textend': 'rm'}[typ]
     lx, ly = fx + (x - ox) * zoom, fy + (y - oy) * zoom
     probe = ImageDraw.Draw(Image.new('RGBA', (1, 1)))
