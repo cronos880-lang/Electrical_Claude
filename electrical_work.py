@@ -170,11 +170,11 @@ class ElectricalWorkApp:
         self._tool_labels={
             'select':'Puntero: arrastra objetos para moverlos; en vacío, arrastra para marcar varios. Botón derecho: arrastra para desplazar la hoja, clic para borrar lo marcado (Esc)',
             'select_box':'Enmarcar: mantén pulsado el botón izquierdo y arrastra para seleccionar componentes y cables',
-            'wire_group':'Líneas: recta, cable a 90°, rectángulo y discontinua',
+            'wire_group':'Líneas: recta, cable a 90°, rectángulo y cable discontinuo (tierra)',
             'wire_straight':'Línea libre, también diagonal',
             'wire':'Cable con codo a 90°',
             'wire_rectangle':'Cuadrado / rectángulo',
-            'wire_dashed':'Línea discontinua (cualquier inclinación)',
+            'wire_dashed':'Cable discontinuo a 90° (tierra / PE)',
             'contact_group':'Contactos e interruptores: NA, NC y doble contacto',
             'coil_group':'Bobinas: bobina, temporizadores y electroválvula',
             'pushbutton_group':'Mando: pulsadores abiertos/cerrados, emergencia y selectores',
@@ -527,8 +527,8 @@ class ElectricalWorkApp:
                 rect(9,8,27,26)
                 ring(9,8,1.5);ring(27,26,1.5)
             elif tool=='wire_dashed':
-                line(7,26,28,7,dash=(3,2.4))
-                ring(7,26,1.8);ring(28,7,1.8)
+                line(8,26,8,9,28,9,dash=(3,2.4))
+                ring(8,26,1.6);ring(28,9,1.6)
             elif tool=='plc_module':
                 target.create_rectangle(8,5,28,28,outline=fg,width=1.25)
                 target.create_text(18,16,text='PLC',fill=fg,font=(FONT,7,'bold'))
@@ -819,7 +819,7 @@ class ElectricalWorkApp:
 
     def _key_space(self,event):
         if self._entry_focused(): return
-        if self.tool=='wire':
+        if self.tool in ('wire','wire_dashed'):
             self.horizontal_first=not self.horizontal_first
             self._status_var.set('Codo del cable: '+('horizontal primero' if self.horizontal_first else 'vertical primero'))
             self.redraw()
@@ -837,13 +837,13 @@ class ElectricalWorkApp:
             'wire':'Cable a 90°: inicio y final. Indicador verde en uniones. Espacio cambia la posición del codo.',
             'wire_straight':'Línea recta de cualquier inclinación: haz clic en inicio y final.',
             'wire_rectangle':'Cuadrado / rectángulo: haz clic en dos esquinas opuestas.',
-            'wire_dashed':'Línea discontinua: haz clic en inicio y final (cualquier inclinación). No es un conductor: no crea puntos de unión.',
+            'wire_dashed':'Cable discontinuo (tierra / PE): como el cable a 90°, con inicio y final; Espacio cambia la posición del codo.',
             'text':'Haz clic sobre la hoja y escribe el texto que quieras colocar.',
         }
         self._info_var.set(descriptions.get(tool,'Haz clic sobre la hoja para colocar un '+SYMBOL_NAMES.get(tool,'elemento')+'.'))
         self._paint_icons()
         self._hide_tooltip()
-        self._status_var.set('Herramienta: '+({'select':'Puntero','select_box':'Enmarcar selección','wire':'Cable 90°','wire_straight':'Recta','wire_rectangle':'Rectángulo','wire_dashed':'Línea discontinua','text':'Texto'}.get(tool,SYMBOL_NAMES.get(tool,tool))))
+        self._status_var.set('Herramienta: '+({'select':'Puntero','select_box':'Enmarcar selección','wire':'Cable 90°','wire_straight':'Recta','wire_rectangle':'Rectángulo','wire_dashed':'Cable discontinuo (tierra)','text':'Texto'}.get(tool,SYMBOL_NAMES.get(tool,tool))))
         self.canvas.configure(cursor='arrow' if tool=='select' else 'crosshair')
         self.redraw()
 
@@ -1127,7 +1127,7 @@ class ElectricalWorkApp:
                     if self.tool=='wire_straight':
                         wire=make_straight_wire(self.pending_wire,(a,b))
                     elif self.tool=='wire_dashed':
-                        wire=make_dashed_wire(self.pending_wire,(a,b))
+                        wire=make_dashed_wire(self.pending_wire,(a,b),self.horizontal_first)
                     elif self.tool=='wire_rectangle':
                         wire=make_rectangle_wire(self.pending_wire,(a,b))
                     else:
@@ -2140,7 +2140,7 @@ class ElectricalWorkApp:
         if self.pending_wire is not None:
             if end!=self.pending_wire:
                 try:
-                    if self.tool in ('wire_straight','wire_dashed'):
+                    if self.tool=='wire_straight':
                         preview=make_straight_wire(self.pending_wire,end)
                     elif self.tool=='wire_rectangle':
                         preview=make_rectangle_wire(self.pending_wire,end)

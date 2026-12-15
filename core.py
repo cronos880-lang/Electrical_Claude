@@ -534,15 +534,15 @@ def make_straight_wire(start, end):
     return {'id':new_id(),'points':[a,b],'mode':'straight'}
 
 
-# Línea discontinua: recta libre (cualquier inclinación) con trazo 6-4.
-# Se guarda como línea recta con ``line_style: dashed``: las versiones
-# anteriores la abren igualmente (la ven continua). No es un conductor:
-# no genera puntos de unión.
+# Cable discontinuo (p. ej. conductor de tierra / PE): es un cable normal a
+# 90° —conecta, crea puntos de unión y sigue a los componentes— que solo se
+# dibuja con trazo 6-4. Se guarda como cable con ``line_style: dashed``: las
+# versiones anteriores lo abren igualmente (lo ven continuo).
 DASH_PATTERN = (6, 4)
 
 
-def make_dashed_wire(start, end):
-    wire=make_straight_wire(start,end)
+def make_dashed_wire(start, end, horizontal_first=True):
+    wire=make_wire(start,end,horizontal_first)
     wire['line_style']='dashed'
     return wire
 
@@ -652,7 +652,7 @@ def junction_points(doc):
     Dos extremos unidos en línea => SIN punto; tres => punto.
     """
     endpoints={}
-    conductors=[w for w in doc['wires'] if not is_dashed(w)]
+    conductors=doc['wires']
     for wire in conductors:
         for endpoint in (tuple(wire['points'][0]),tuple(wire['points'][-1])):
             endpoints.setdefault(endpoint,set()).add(wire['id'])

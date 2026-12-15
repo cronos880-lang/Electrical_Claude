@@ -1,4 +1,4 @@
-"""Línea discontinua: herramienta, dibujo, guardado, PDF/SVG y compatibilidad."""
+"""Cable discontinuo (tierra / PE): se comporta como un cable a 90°; solo cambia el trazo."""
 from __future__ import annotations
 
 import sys
@@ -39,7 +39,7 @@ class DashedCore(unittest.TestCase):
             save_project(project, Path(tmp) / 'd.ework')
             loaded = load_project(Path(tmp) / 'd.ework')
             w = loaded['sheets'][0]['wires'][0]
-            self.assertEqual(w['mode'], 'straight')
+            self.assertNotIn(w.get('mode'), ('straight', 'rectangle'))
             self.assertEqual(w['line_style'], 'dashed')
             svg = Path(tmp) / 'd.svg'
             export_svg(loaded['sheets'][0], svg)
@@ -59,13 +59,30 @@ class DashedCore(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_document(doc)
 
-    def test_not_a_conductor_no_junction(self):
+    def test_is_a_conductor_with_junction(self):
         doc = core.new_document()
         doc['wires'] = [make_wire((100, 200), (400, 200)),
                         make_dashed_wire((250, 200), (250, 400))]
-        self.assertEqual(junction_points(doc), [])
-        doc['wires'][1] = make_wire((250, 200), (250, 400))
         self.assertEqual(junction_points(doc), [(250, 200)])
+
+    def test_orthogonal_elbow(self):
+        w = make_dashed_wire((100, 100), (300, 250))
+        self.assertEqual(w['points'], [[100, 100], [300, 100], [300, 250]])
+        w = make_dashed_wire((100, 100), (300, 250), horizontal_first=False)
+        self.assertEqual(w['points'], [[100, 100], [100, 250], [300, 250]])
+
+    def test_follows_component_like_a_cable(self):
+        doc = core.new_document()
+        el = core.make_symbol('contact_no', 300, 300, 'S1', draw_scale=doc['drawing_scale'])
+        top = core.port_positions(el)[0]
+        w = make_dashed_wire((100, 100), top)
+        doc['elements'] = [el]
+        doc['wires'] = [w]
+        core.move_element(doc, el['id'], 400, 300)
+        new_top = core.port_positions(el)[0]
+        self.assertEqual(tuple(w['points'][-1]), tuple(new_top))
+        self.assertEqual(w['line_style'], 'dashed')
+        validate_document(doc)
 
 
 class DashedGui(unittest.TestCase):
@@ -99,7 +116,7 @@ class DashedGui(unittest.TestCase):
         self._click(500, 450)
         wire = self.app.doc['wires'][-1]
         self.assertEqual(wire['line_style'], 'dashed')
-        self.assertEqual(wire['points'], [[200, 300], [500, 450]])
+        self.assertEqual(wire['points'], [[200, 300], [500, 300], [500, 450]])
         self.assertTrue(self.app.canvas.find_withtag(f'wire:{wire["id"]}'))
 
     def test_select_by_clicking_in_a_gap(self):
