@@ -2,6 +2,7 @@
 from __future__ import annotations
 import html
 import base64
+import io
 import binascii
 import json
 import math
@@ -1554,6 +1555,57 @@ def new_project(title='Esquema sin título'):
     return {'format':FORMAT,'version':PROJECT_VERSION,'title':title,'sheets':[doc],'documentation':{}}
 
 
+# --- Anexo fotográfico --------------------------------------------------------
+# Fotos del proyecto (cuadro, máquina...) guardadas dentro del .ework como JPEG
+# reducido; se imprimen al final del PDF, una por página.
+MAX_PHOTOS = 200
+PHOTO_MAX_SIDE = 1800          # píxeles del lado mayor al importar
+PHOTO_MAX_BASE64 = 12_000_000  # límite de seguridad por foto en el archivo
+
+
+def make_photo(path, caption=''):
+    """Lee una imagen, la orienta según su EXIF, la reduce y la devuelve
+    como registro de foto (JPEG en base64). Necesita Pillow."""
+    try:
+        from PIL import Image, ImageOps
+    except ImportError as exc:
+        raise RuntimeError('Para añadir fotos instala Pillow: py -m pip install Pillow') from exc
+    with Image.open(path) as picture:
+        picture=ImageOps.exif_transpose(picture)
+        if picture.mode not in ('RGB','L'):
+            if 'A' in picture.getbands():
+                layer=Image.new('RGB',picture.size,'white')
+                layer.paste(picture,mask=picture.getchannel('A'))
+                picture=layer
+            else:
+                picture=picture.convert('RGB')
+        if picture.mode=='L':picture=picture.convert('RGB')
+        picture.thumbnail((PHOTO_MAX_SIDE,PHOTO_MAX_SIDE),Image.Resampling.LANCZOS)
+        out=io.BytesIO();picture.save(out,'JPEG',quality=86,optimize=True)
+        width,height=picture.size
+    data=base64.b64encode(out.getvalue()).decode('ascii')
+    photo={'id':new_id(),'caption':str(caption)[:200],'format':'jpeg',
+           'data':data,'width':width,'height':height}
+    check_photo(photo)
+    return photo
+
+
+def check_photo(photo):
+    if not isinstance(photo,dict) or not isinstance(photo.get('id'),str) or not 1<=len(photo['id'])<=64:
+        raise ValueError('Foto del proyecto inválida.')
+    caption=photo.get('caption','')
+    if not isinstance(caption,str) or len(caption)>200 or any(ord(c)<32 for c in caption):
+        raise ValueError('Pie de foto inválido (máximo 200 caracteres, una línea).')
+    if photo.get('format')!='jpeg':
+        raise ValueError('Formato de foto no admitido.')
+    data=photo.get('data')
+    if not isinstance(data,str) or not 0<len(data)<=PHOTO_MAX_BASE64:
+        raise ValueError('Datos de foto inválidos o demasiado grandes.')
+    for key in ('width','height'):
+        if type(photo.get(key)) is not int or not 1<=photo[key]<=20000:
+            raise ValueError('Tamaño de foto inválido.')
+
+
 def validate_project(project):
     if not isinstance(project,dict) or project.get('format') not in (FORMAT,LEGACY_FORMAT,LEGACY_COMPACT_FORMAT) or project.get('version')!=PROJECT_VERSION:
         raise ValueError('El archivo no es un proyecto de varias hojas Electrical Work.')
@@ -1576,6 +1628,12 @@ def validate_project(project):
         raise ValueError('Lista de filas ocultas inválida.')
     if any(not isinstance(key,str) or not 1<=len(key)<=140 for key in hidden):
         raise ValueError('Identificador de fila oculta inválido.')
+    photos=project.get('photos',[])
+    if not isinstance(photos,list) or len(photos)>MAX_PHOTOS:
+        raise ValueError(f'El anexo fotográfico admite como máximo {MAX_PHOTOS} fotos.')
+    if len({p.get('id') for p in photos if isinstance(p,dict)})!=len(photos):
+        raise ValueError('Fotos del proyecto repetidas.')
+    for photo in photos:check_photo(photo)
     manual=project.get('documentation_manual',[])
     if not isinstance(manual,list) or len(manual)>12000:
         raise ValueError('Tabla de documentación manual inválida.')

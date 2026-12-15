@@ -291,18 +291,45 @@ def _table_pages(project):
     return pages
 
 
-def export_project_pdf(project,path,sheet_indices=None,include_documentation=False,documentation_only=False):
-    """A4 PDF: una hoja, todas, o sólo/además la documentación."""
+def _photo_pages(project):
+    """Anexo fotográfico: una foto por página, encajada sin deformar."""
+    photos=project.get('photos',[])
+    pages=[]
+    total=len(photos)
+    left,right,top,bottom=50,1230,128,PAGE_H-92
+    for number,photo in enumerate(photos,1):
+        page=PDFPage();pages.append(page)
+        page.text(50,60,'ANEXO FOTOGRÁFICO',26,INK,True)
+        page.text(50,93,project['title'],17,MUTED)
+        page.text(1230,93,f'Foto {number} de {total}',13,MUTED,False,'right')
+        page.line(44,110,1236,110,'#c9d6df',1)
+        box_w,box_h=right-left,bottom-top-(34 if photo.get('caption') else 0)
+        scale=min(box_w/photo['width'],box_h/photo['height'])
+        w,h=photo['width']*scale,photo['height']*scale
+        cx=(left+right)/2;cy=top+box_h/2
+        page.image({'image_data':photo['data'],'x':cx,'y':cy,'width':w,'height':h})
+        page.rect(cx-w/2,cy-h/2,cx+w/2,cy+h/2,'#9fb3c1',.8)
+        if photo.get('caption'):
+            page.text(cx,cy+h/2+26,photo['caption'],15,INK,False,'center')
+        page.text(1230,PAGE_H-43,f'Anexo fotográfico · {number}/{total}',12,MUTED,False,'right')
+    return pages
+
+
+def export_project_pdf(project,path,sheet_indices=None,include_documentation=False,documentation_only=False,
+                       include_photos=False,photos_only=False):
+    """A4 PDF: una hoja, todas, o sólo/además la documentación y las fotos."""
     validate_project(project)
     total=len(project['sheets'])
     if sheet_indices is None:sheet_indices=list(range(total))
     if any(not isinstance(i,int) or not 0<=i<total for i in sheet_indices):
         raise ValueError('Número de hoja inválido.')
     doc=PDFWriter()
-    if not documentation_only:
+    if not documentation_only and not photos_only:
         for idx in sheet_indices:
             doc.add_page(_sheet_page(project['sheets'][idx],idx+1,total))
-    if include_documentation or documentation_only:
+    if (include_documentation and not photos_only) or documentation_only:
         for page in _table_pages(project):doc.add_page(page)
+    if include_photos or photos_only:
+        for page in _photo_pages(project):doc.add_page(page)
     if not doc.pages:raise ValueError('No hay páginas para exportar.')
     return doc.save(path)

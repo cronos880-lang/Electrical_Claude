@@ -3481,6 +3481,119 @@ class ElectricalWorkApp:
         panel.bind('<Control-s>',lambda e:self.save_file() if commit() else None)
         refresh()
 
+    def _photos_dialog(self,parent=None):
+        """Gestor del anexo fotográfico: añadir, pie de foto, ordenar, quitar.
+
+        Trabaja sobre una copia: los cambios se aplican al pulsar «Aceptar».
+        Devuelve True si se modificó el proyecto.
+        """
+        from core import make_photo,MAX_PHOTOS
+        photos=[dict(p) for p in self.project.get('photos',[])]
+        dialog=tk.Toplevel(parent or self.root)
+        dialog.title('Fotos del proyecto (anexo del PDF)')
+        dialog.transient(parent or self.root);dialog.configure(bg='#f8fbfd')
+        panel=tk.Frame(dialog,bg='#f8fbfd',padx=16,pady=14);panel.pack(fill='both',expand=True)
+        tk.Label(panel,text='Anexo fotográfico',font=(FONT,12,'bold'),bg='#f8fbfd',fg=INK).pack(anchor='w')
+        tk.Label(panel,text='Fotos del cuadro, la máquina o la instalación. Se guardan dentro del proyecto '
+                 'y se imprimen al final del PDF, una por página, con su pie de foto.',
+                 bg='#f8fbfd',fg=MUTED,font=(FONT,9),justify='left',wraplength=_px(620)).pack(anchor='w',pady=(2,10))
+        body=tk.Frame(panel,bg='#f8fbfd');body.pack(fill='both',expand=True)
+        left=tk.Frame(body,bg='#f8fbfd');left.pack(side='left',fill='both',expand=True)
+        style=ttk.Style(dialog)
+        style.configure('Doc.Treeview',rowheight=tkfont.nametofont('TkDefaultFont').metrics('linespace')+_px(8))
+        tree=ttk.Treeview(left,columns=('n','caption','size'),show='headings',height=10,
+                          selectmode='browse',style='Doc.Treeview')
+        tree.heading('n',text='Nº');tree.heading('caption',text='Pie de foto');tree.heading('size',text='Tamaño')
+        tree.column('n',width=_px(40),anchor='center',stretch=False)
+        tree.column('caption',width=_px(330))
+        tree.column('size',width=_px(95),anchor='center',stretch=False)
+        tree.tag_configure('par',background='#ffffff');tree.tag_configure('impar',background='#e8f2fb')
+        tree.pack(fill='both',expand=True)
+        caption_var=tk.StringVar()
+        row=tk.Frame(left,bg='#f8fbfd');row.pack(fill='x',pady=(8,0))
+        tk.Label(row,text='Pie de foto',bg='#f8fbfd',fg=INK).pack(side='left')
+        caption_entry=tk.Entry(row,textvariable=caption_var,font=(FONT,10))
+        caption_entry.pack(side='left',fill='x',expand=True,padx=(8,0))
+        # Miniatura de la foto seleccionada en un marco de tamaño fijo.
+        frame=tk.Frame(body,bg='#eef3f6',width=270,height=270)
+        frame.pack(side='left',padx=(12,0),anchor='n');frame.pack_propagate(False)
+        preview=tk.Label(frame,bg='#eef3f6',fg=MUTED,font=(FONT,9),justify='center')
+        preview.pack(fill='both',expand=True)
+        preview_ref=[None]
+        def selected_index():
+            sel=tree.selection()
+            return tree.index(sel[0]) if sel else None
+        def refresh(select=None):
+            for item in tree.get_children():tree.delete(item)
+            for i,p in enumerate(photos):
+                tree.insert('',tk.END,iid=p['id'],values=(i+1,p.get('caption',''),f"{p['width']}×{p['height']}"),
+                            tags=('impar' if i%2 else 'par',))
+            if select is not None and 0<=select<len(photos):
+                tree.selection_set(photos[select]['id']);tree.see(photos[select]['id'])
+            show_preview()
+        def show_preview(*_):
+            i=selected_index()
+            if i is None or not quality_render.AVAILABLE:
+                preview.configure(image='',text='Sin foto\nseleccionada' if i is None else '');caption_var.set('' if i is None else photos[i].get('caption',''))
+                return
+            from PIL import Image,ImageTk
+            raw=base64.b64decode(photos[i]['data'])
+            with Image.open(io.BytesIO(raw)) as im:
+                im=im.copy();im.thumbnail((_px(260),_px(260)))
+            preview_ref[0]=ImageTk.PhotoImage(im,master=dialog)
+            preview.configure(image=preview_ref[0],text='')
+            caption_var.set(photos[i].get('caption',''))
+        def on_caption(*_):
+            i=selected_index()
+            if i is not None:
+                text=caption_var.get().replace('\n',' ')[:200]
+                photos[i]['caption']=text
+                tree.set(photos[i]['id'],'caption',text)
+        tree.bind('<<TreeviewSelect>>',show_preview)
+        caption_var.trace_add('write',on_caption)
+        def add():
+            files=filedialog.askopenfilenames(parent=dialog,title='Añadir fotos',
+                filetypes=[('Imágenes','*.jpg *.jpeg *.png *.bmp *.gif *.tif *.tiff *.webp'),('Todos','*.*')])
+            errors=[]
+            for f in files:
+                if len(photos)>=MAX_PHOTOS:
+                    errors.append(f'Máximo {MAX_PHOTOS} fotos.');break
+                try:photos.append(make_photo(f,os.path.splitext(os.path.basename(f))[0]))
+                except (OSError,ValueError,RuntimeError) as exc:
+                    errors.append(f'{os.path.basename(f)}: {exc}')
+            refresh(len(photos)-1 if files else None)
+            if errors:messagebox.showwarning('Fotos','No se pudieron añadir:\n'+'\n'.join(errors[:8]),parent=dialog)
+        def remove():
+            i=selected_index()
+            if i is None:return
+            photos.pop(i);refresh(min(i,len(photos)-1))
+        def move(step):
+            i=selected_index()
+            if i is None or not 0<=i+step<len(photos):return
+            photos[i],photos[i+step]=photos[i+step],photos[i];refresh(i+step)
+        buttons=tk.Frame(panel,bg='#f8fbfd');buttons.pack(fill='x',pady=(10,0))
+        for text,cmd,bg,fg in (('Añadir fotos…',add,TEAL,'white'),('↑ Subir',lambda:move(-1),'#edf3f7',INK),
+                               ('↓ Bajar',lambda:move(1),'#edf3f7',INK),('Quitar',remove,'#faecee','#8e3f48')):
+            self._btn(buttons,text,cmd,bg=bg,fg=fg,padx=10,pady=6).pack(side='left',padx=(0,6))
+        changed=[False]
+        def accept():
+            if photos!=self.project.get('photos',[]):
+                if photos:self.project['photos']=photos
+                else:self.project.pop('photos',None)
+                self.dirty=True;self._update_caption();changed[0]=True
+                self._status_var.set(f'Anexo fotográfico: {len(photos)} foto(s). Guarda el proyecto para conservarlas.')
+            dialog.destroy()
+        self._btn(buttons,'Aceptar',accept,bg=TEAL,fg='white',padx=12,pady=6).pack(side='right')
+        self._btn(buttons,'Cancelar',dialog.destroy,bg='#edf3f7',fg=INK,padx=12,pady=6).pack(side='right',padx=6)
+        dialog.bind('<Escape>',lambda e:dialog.destroy())
+        refresh(0 if photos else None)
+        if not quality_render.AVAILABLE:
+            messagebox.showwarning('Fotos','Para añadir fotos hace falta Pillow (py -m pip install Pillow).',parent=dialog)
+        dialog.update_idletasks()
+        dialog.geometry(f'+{self.root.winfo_rootx()+_px(180)}+{self.root.winfo_rooty()+_px(110)}')
+        dialog.grab_set();(parent or self.root).wait_window(dialog)
+        return changed[0]
+
     def export_pdf_dialog(self):
         """PDF imprimible A4 apaisado: hoja actual, proyecto, con o sin tabla."""
         self._sync_current_sheet()
@@ -3507,13 +3620,31 @@ class ElectricalWorkApp:
                        **radio).pack(anchor='w',pady=4)
         tk.Radiobutton(content,text='Solo la documentación',value='docs',
                        **radio).pack(anchor='w',pady=4)
+        tk.Radiobutton(content,text='Solo el anexo fotográfico',value='photos',
+                       **radio).pack(anchor='w',pady=4)
         include=tk.BooleanVar(value=False)
         include_box=tk.Checkbutton(content,text='Añadir documentación al final del PDF',
                        variable=include,bg='#f8fbfd',fg=INK,
                        activebackground='#f8fbfd',font=(FONT,10))
-        include_box.pack(anchor='w',pady=(13,10))
+        include_box.pack(anchor='w',pady=(13,2))
+        photos_var=tk.BooleanVar(value=bool(self.project.get('photos')))
+        photo_row=tk.Frame(content,bg='#f8fbfd');photo_row.pack(anchor='w',fill='x',pady=(2,10))
+        photos_box=tk.Checkbutton(photo_row,variable=photos_var,bg='#f8fbfd',fg=INK,
+                                  activebackground='#f8fbfd',font=(FONT,10))
+        photos_box.pack(side='left')
+        def photo_label():
+            n=len(self.project.get('photos',[]))
+            photos_box.configure(text=f'Añadir anexo fotográfico al final ({n} foto{"s" if n!=1 else ""})')
+        def manage():
+            if self._photos_dialog(popup):
+                photos_var.set(bool(self.project.get('photos')))
+            photo_label()
+        self._btn(photo_row,'Fotos…',manage,bg='#edf3f7',fg=INK,padx=8,pady=3).pack(side='left',padx=(8,0))
+        photo_label()
         def on_mode(*_):
-            include_box.configure(state='disabled' if mode.get()=='docs' else 'normal')
+            only=mode.get() in ('docs','photos')
+            include_box.configure(state='disabled' if only else 'normal')
+            photos_box.configure(state='disabled' if only else 'normal')
         mode.trace_add('write',on_mode)
         tk.Label(content,text='Formato DIN A4 apaisado (297 × 210 mm).\nUn plano por página, sin deformar símbolos ni dibujos.',
                  justify='left',bg='#f8fbfd',fg=MUTED,font=(FONT,9)).pack(anchor='w',pady=(5,15))
@@ -3522,9 +3653,16 @@ class ElectricalWorkApp:
         def make_pdf():
             selected_mode=mode.get()
             add_docs=include.get()
+            add_photos=photos_var.get()
+            if (selected_mode=='photos' or add_photos) and not self.project.get('photos'):
+                if selected_mode=='photos':
+                    messagebox.showinfo('Exportar PDF','El proyecto no tiene fotos. Añádelas con «Fotos…».',parent=popup)
+                    return
+                add_photos=False
             chosen_sheet=sheet_names.index(sheet_var.get()) if sheet_var.get() in sheet_names else self.sheet_index
             popup.destroy()
             initial=('Documentacion.pdf' if selected_mode=='docs' else
+                     'Anexo_fotografico.pdf' if selected_mode=='photos' else
                      f'Esquema_hoja_{chosen_sheet+1:03d}.pdf' if selected_mode=='one' else 'Esquema.pdf')
             filename=filedialog.asksaveasfilename(parent=self.root,title='Guardar PDF A4',
                 defaultextension='.pdf',filetypes=[('Documento PDF','*.pdf')],initialfile=initial)
@@ -3533,10 +3671,12 @@ class ElectricalWorkApp:
                 self._repair_project()
                 if selected_mode=='docs':
                     total=export_project_pdf(self.project,filename,documentation_only=True)
+                elif selected_mode=='photos':
+                    total=export_project_pdf(self.project,filename,photos_only=True)
                 else:
                     indexes=[chosen_sheet] if selected_mode=='one' else None
                     total=export_project_pdf(self.project,filename,sheet_indices=indexes,
-                                             include_documentation=add_docs)
+                                             include_documentation=add_docs,include_photos=add_photos)
             except (ValueError,OSError,RuntimeError) as exc:
                 messagebox.showerror('Error al exportar PDF',str(exc),parent=self.root);return
             self._status_var.set('PDF exportado: '+os.path.basename(filename))

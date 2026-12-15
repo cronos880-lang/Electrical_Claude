@@ -1,5 +1,17 @@
-V0.5.6 (EN PRUEBA) — TABLAS Y CABLE DISCONTINUO (TIERRA / PE)
-=============================================================
+V0.5.6 (EN PRUEBA) — ANEXO FOTOGRÁFICO, TABLAS Y CABLE DE TIERRA
+================================================================
+ANEXO FOTOGRÁFICO
+- Botón «Fotos…» en el diálogo Exportar PDF: añadir fotos (JPG, PNG, BMP,
+  GIF, TIFF, WEBP), pie de foto, ordenar (subir/bajar), quitar y miniatura.
+  Cambios aplicados al pulsar «Aceptar»; «Cancelar» los descarta.
+- Las fotos se guardan dentro del proyecto .ework, orientadas según la
+  cámara (EXIF) y reducidas a 1800 px de lado mayor (JPEG): el archivo no
+  crece en exceso. Máximo 200 fotos.
+- PDF: «Añadir anexo fotográfico al final» o «Solo el anexo fotográfico».
+  Una foto por página A4 apaisada, sin deformar, con encabezado, pie de foto
+  y numeración.
+- Compatibilidad: la V0.5.5 abre el proyecto e ignora las fotos.
+
 TABLAS
 - Nueva herramienta «Tabla» en la barra lateral (debajo de «Texto»). Al
   pulsar en la hoja se abre el editor; la esquina superior izquierda queda
